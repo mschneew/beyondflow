@@ -6,9 +6,9 @@ Versionsschema: `0.<Update-Nummer>`. Die installierte Version steht in `~/beyond
 
 ## 0.31 – 22.12.2026 – Sofort-Incident, Incident Task und automatische Auflösung
 - Bekannter Fehler (z. B. „Account … hat keine SAP-Kundennummer“) wird sofort als Incident gemeldet, nicht erst nach Ablauf der Soll-Zeit.
-- Dazu legt BeyondFlow einen Incident Task an die Fachgruppe an (`bf.track.task.group`, Standard „Service Desk“) mit genauer Anweisung, welche Daten in SAP und im CRM nachzutragen sind.
+- Dazu legt BeyondFlow einen Incident Task an die Fachgruppe an (`bf.track.task.group`, Standard „SAP Stammdaten“) mit genauer Anweisung, welche Daten in SAP und im CRM nachzutragen sind.
 - Selbstheilung: Jede Minute prüft BeyondFlow, ob der Datenfehler behoben ist, und übergibt den Auftrag dann erneut an SAP.
-- Ist der Vorgang danach abgeschlossen, schließt BeyondFlow den Task und löst den Incident (Status „Resolved“, Resolution Code `bf.track.close.code`, Standard „Solution provided“, Resolution Notes mit Ursache, Behebung und Ergebnis). Resolved by ist der BeyondFlow-Benutzer.
+- Ist der Vorgang danach abgeschlossen, schließt BeyondFlow den Task und löst den Incident (Status „Resolved“, Resolution Code `bf.track.close.code`, Standard „Resolved – Permanent Fix Applied“, Resolution Notes mit Ursache, Behebung und Ergebnis). Resolved by ist der BeyondFlow-Benutzer.
 - `CX_BF_TRACK` hat neue Spalten TASK_SYS_ID, TASK_NUMBER, ERR_CAUSE, FIX_DT, RES_DT. Skript `db/80_cx_bf_track.sql` erneut ausführen.
 
 ## 0.30 – 22.12.2026 – Incident nennt die Fehlerursache

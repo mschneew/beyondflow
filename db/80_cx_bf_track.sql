@@ -122,12 +122,12 @@ CREATE OR REPLACE PACKAGE siebel.cx_bf_tracking AS
   FUNCTION task_short(p_err VARCHAR2) RETURN VARCHAR2 IS
   BEGIN
     RETURN SUBSTR(CASE
-      WHEN p_err LIKE '%hat keine SAP-Kundennummer%' THEN 'SAP-Debitor fuer Account ''' || quoted(p_err) || ''' anlegen und im CRM hinterlegen'
-      WHEN p_err LIKE '%hat keine SAP-Materialnummer%' THEN 'SAP-Material fuer Produkt ''' || quoted(p_err) || ''' im CRM hinterlegen'
+      WHEN p_err LIKE '%hat keine SAP-Kundennummer%' THEN 'SAP-Debitor für Account ''' || quoted(p_err) || ''' anlegen und im CRM hinterlegen'
+      WHEN p_err LIKE '%hat keine SAP-Materialnummer%' THEN 'SAP-Material für Produkt ''' || quoted(p_err) || ''' im CRM hinterlegen'
       WHEN p_err LIKE 'Produktcode%gibt es im CRM nicht%' THEN 'Produkt ' || REGEXP_SUBSTR(p_err, 'Produktcode (\S+)', 1, 1, NULL, 1) || ' im CRM anlegen'
-      WHEN p_err LIKE '%ist noch nicht im CRM%' THEN 'Account im CRM anlegen bzw. Abgleich Salesforce -> CRM pruefen'
+      WHEN p_err LIKE '%ist noch nicht im CRM%' THEN 'Account im CRM anlegen bzw. Abgleich Salesforce -> CRM prüfen'
       WHEN p_err LIKE 'SAP-Konfiguration%' THEN 'SAP-Vertriebsbereich im CRM pflegen (Werteliste SAP_S4_CONFIG)'
-      ELSE 'Fehler im Auftragsablauf pruefen und beheben'
+      ELSE 'Fehler im Auftragsablauf prüfen und beheben'
     END, 1, 160);
   END task_short;
 
@@ -145,9 +145,9 @@ CREATE OR REPLACE PACKAGE siebel.cx_bf_tracking AS
       WHEN p_err LIKE 'Produktcode%gibt es im CRM nicht%' THEN
         'Im CRM das Produkt mit dieser Artikel-Nr. anlegen (oder in Salesforce den Produktcode korrigieren).'
       WHEN p_err LIKE '%ist noch nicht im CRM%' THEN
-        'Pruefen, warum der Account nicht aus Salesforce ins CRM uebernommen wurde, und ihn anlegen.'
+        'Pruefen, warum der Account nicht aus Salesforce ins CRM übernommen wurde, und ihn anlegen.'
       WHEN p_err LIKE 'SAP-Konfiguration%' THEN
-        'Im CRM die Werteliste SAP_S4_CONFIG (VKORG, VTWEG, SPART, AUART) vervollstaendigen.'
+        'Im CRM die Werteliste SAP_S4_CONFIG (VKORG, VTWEG, SPART, AUART) vervollständigen.'
       ELSE 'Fehler analysieren und beheben.'
     END;
     RETURN SUBSTR('Fehler: ' || p_err || CHR(10)
@@ -155,7 +155,7 @@ CREATE OR REPLACE PACKAGE siebel.cx_bf_tracking AS
       || 'CRM-Auftrag: ' || NVL(p_order, '-') || CHR(10) || CHR(10)
       || 'Bitte erledigen:' || CHR(10) || l_todo || CHR(10) || CHR(10)
       || 'Danach ist nichts weiter zu tun: BeyondFlow erkennt die Nachpflege innerhalb einer Minute, '
-      || 'setzt den Auftrag automatisch fort, schliesst diesen Task und loest den Incident.', 1, 4000);
+      || 'setzt den Auftrag automatisch fort, schließt diesen Task und löst den Incident.', 1, 4000);
   END task_text;
 
   PROCEDURE overdue(p_sla1 IN VARCHAR2, p_sla2 IN VARCHAR2, p_sla3 IN VARCHAR2, o_json OUT VARCHAR2) IS

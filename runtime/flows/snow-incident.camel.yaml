@@ -191,7 +191,7 @@
             simple: "${body}"
         - setProperty:
             name: taskGroup
-            simple: "{{bf.track.task.group:Service Desk}}"
+            simple: "{{bf.track.task.group:SAP Stammdaten}}"
         - setProperty:
             name: bfSource
             jq:
@@ -264,7 +264,7 @@
                         "System: " + (.system // "-"),
                         "Fehlermeldung: " + (.message // "-"),
                         "Ursache: " + (if (.source != "soll-zeit") or ((.error // "") != "") then "Fehler bei der Verarbeitung (Daten/Umsystem)" else "keine Rückmeldung innerhalb der Soll-Zeit" end),
-                        (if (.taskShort // "") != "" then "Massnahme: " + .taskShort + " (Incident Task an " + property("taskGroup") + ")" else empty end),
+                        (if (.taskShort // "") != "" then "Maßnahme: " + .taskShort + " (Incident Task an " + property("taskGroup") + ")" else empty end),
                         "Opportunity: " + (.label // property("dbLabel") // "-") + " (" + (.oppId // property("dbOppId") // "-") + ")",
                         "CRM-Auftrag: " + (.orderNum // "-"),
                         "SAP-Auftrag: " + (.sapVbeln // "-"),
@@ -482,7 +482,7 @@
                     expression: |-
                       {
                         "state": "6",
-                        "close_code": "{{bf.track.close.code:Solution provided}}",
+                        "close_code": "{{bf.track.close.code:Resolved – Permanent Fix Applied}}",
                         "close_notes": property("resNotes"),
                         "work_notes": "Vorgang abgeschlossen – Incident automatisch gelöst durch BeyondFlow."
                       }
