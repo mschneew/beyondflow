@@ -10,8 +10,8 @@ Versionsschema: `0.<Update-Nummer>`. Die installierte Version steht in `~/beyond
 - Selbstheilung: Jede Minute prüft BeyondFlow, ob der Datenfehler behoben ist, und übergibt den Auftrag dann erneut an SAP.
 - Ist der Vorgang danach abgeschlossen, schließt BeyondFlow den Task und löst den Incident (Status „Resolved“, Resolution Code `bf.track.close.code`, Standard „Resolved – Permanent Fix Applied“, Resolution Notes mit Ursache, Behebung und Ergebnis). Resolved by ist der BeyondFlow-Benutzer.
 - `CX_BF_TRACK` hat neue Spalten TASK_SYS_ID, TASK_NUMBER, ERR_CAUSE, FIX_DT, RES_DT. Skript `db/80_cx_bf_track.sql` erneut ausführen.
-
 - Diagnose: schlägt das automatische Auflösen fehl, steht der Grund in CX_BF_TRACK.RES_ERR (neue Prozedur `set_res_err`, `db/80_cx_bf_track.sql` erneut ausführen).
+
 ## 0.30 – 22.12.2026 – Incident nennt die Fehlerursache
 - Kurzbeschreibung des Incidents nennt jetzt die konkrete Ursache, z. B. „SAP-Auftrag anlegen fehlgeschlagen – Account … hat keine SAP-Kundennummer“. „Keine Rückmeldung seit n Min.“ steht nur noch, wenn ein Vorgang ohne bekannten Fehler hängt.
 - `CX_BF_TRACKING.overdue` liefert dafür das neue Feld `error` (konkreter Fehler aus CRM-Anlage oder SAP-Outbox). Skript `db/80_cx_bf_track.sql` erneut ausführen.
