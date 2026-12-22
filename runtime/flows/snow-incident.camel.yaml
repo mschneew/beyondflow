@@ -211,7 +211,7 @@
                       steps:
                         - log:
                             loggingLevel: ERROR
-                            message: "Aufloesen nicht moeglich: ${exception.message}"
+                            message: "Aufloesen nicht moeglich: ${exception.class.simpleName}"
               - stop: {}
         - setProperty:
             name: corrId
@@ -518,6 +518,13 @@
                         - log:
                             loggingLevel: WARN
                             message: "[${exchangeProperty.corrId}] Incident ${exchangeProperty.incNumber} automatisch geloest"
+                        - setProperty:
+                            name: resErr
+                            constant: "geloest"
+                        - to:
+                            uri: "sql-stored:siebel.cx_bf_tracking.set_res_err(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.resErr},OUT VARCHAR result)"
+                            parameters:
+                              dataSource: "#crmdb"
                   otherwise:
                     steps:
                       - log:
@@ -534,12 +541,19 @@
               - exception:
                   - java.lang.Exception
                 steps:
-                  - log:
-                      loggingLevel: ERROR
-                      message: "[${exchangeProperty.corrId}] Aufloesen fehlgeschlagen: ${exception.message}"
                   - setProperty:
                       name: resErr
                       simple: "${exception.message}"
+                  - filter:
+                      description: "nur den Teil vor der Query nehmen - Endpunkt-URIs koennen Zugangsdaten enthalten"
+                      simple: "${exchangeProperty.resErr} contains '?'"
+                      steps:
+                        - setProperty:
+                            name: resErr
+                            simple: "${substringBefore(${exchangeProperty.resErr},'?')} (...)"
+                  - log:
+                      loggingLevel: ERROR
+                      message: "[${exchangeProperty.corrId}] Aufloesen fehlgeschlagen: ${exchangeProperty.resErr}"
                   - to:
                       uri: "sql-stored:siebel.cx_bf_tracking.set_res_err(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.resErr},OUT VARCHAR result)"
                       parameters:

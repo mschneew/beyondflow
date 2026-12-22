@@ -11,6 +11,7 @@ Versionsschema: `0.<Update-Nummer>`. Die installierte Version steht in `~/beyond
 - Ist der Vorgang danach abgeschlossen, schließt BeyondFlow den Task und löst den Incident (Status „Resolved“, Resolution Code `bf.track.close.code`, Standard „Resolved – Permanent Fix Applied“, Resolution Notes mit Ursache, Behebung und Ergebnis). Resolved by ist der BeyondFlow-Benutzer.
 - `CX_BF_TRACK` hat neue Spalten TASK_SYS_ID, TASK_NUMBER, ERR_CAUSE, FIX_DT, RES_DT. Skript `db/80_cx_bf_track.sql` erneut ausführen.
 - Diagnose: schlägt das automatische Auflösen fehl, steht der Grund in CX_BF_TRACK.RES_ERR (neue Prozedur `set_res_err`, `db/80_cx_bf_track.sql` erneut ausführen).
+- Fix: Ändern von ServiceNow-Datensätzen (PATCH) schlug fehl, wenn das Passwort Sonderzeichen enthält – der Konnektor setzt die sys_id jetzt als Pfad-Header statt die Endpunkt-URI dynamisch zu bauen. Fehlermeldungen werden ohne Endpunkt-Parameter gespeichert und protokolliert.
 
 ## 0.30 – 22.12.2026 – Incident nennt die Fehlerursache
 - Kurzbeschreibung des Incidents nennt jetzt die konkrete Ursache, z. B. „SAP-Auftrag anlegen fehlgeschlagen – Account … hat keine SAP-Kundennummer“. „Keine Rückmeldung seit n Min.“ steht nur noch, wenn ein Vorgang ohne bekannten Fehler hängt.

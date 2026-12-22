@@ -144,8 +144,12 @@
                 - setHeader:
                     name: CamelHttpMethod
                     constant: PATCH
-                - toD:
-                    uri: "https://{{instance}}.service-now.com/api/now/table/{{table}}/${exchangeProperty.snowSysIdIn}"
+                - setHeader:
+                    description: "sys_id als Pfad-Header statt toD: bei toD werden Sonderzeichen im Passwort als URI-Teil ausgewertet"
+                    name: CamelHttpPath
+                    simple: "${exchangeProperty.snowSysIdIn}"
+                - to:
+                    uri: "https://{{instance}}.service-now.com/api/now/table/{{table}}"
                     parameters:
                       sysparm_fields: "sys_id,number"
                       sysparm_exclude_reference_link: "true"
