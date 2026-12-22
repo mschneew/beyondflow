@@ -81,6 +81,108 @@ CREATE OR REPLACE PACKAGE siebel.cx_bf_tracking AS
   -- Letzte Fehlermeldung eines Vorgangs merken (ueber Korrelations-ID oder Auftragsnummer)
   PROCEDURE note(p_corr IN VARCHAR2, p_order_num IN VARCHAR2, p_msg IN VARCHAR2, o_result OUT VARCHAR2);
   -- Schritte aus den Daten ableiten; liefert ueberfaellige, fuer diesen Schritt noch nicht gemeldete Vorgaenge (JSON-Array, max. 20)
+  PROCEDURE overdue(p_sla1 IN VARCHAR2, p_sla2 IN VARCHAR2, p_sla3 IN VARCHAR2, o_json OUT VARCHAR2);
+  -- Incident zum Vorgang (leer, wenn keiner) und Opportunity-Angaben fuer den Meldungstext
+  PROCEDURE incident_of(p_corr IN VARCHAR2, o_sys_id OUT VARCHAR2, o_number OUT VARCHAR2, o_label OUT VARCHAR2, o_opty OUT VARCHAR2);
+  -- Incident merken; p_alarm_step > 0: dieser Schritt ist gemeldet (Soll-Zeit), 0: Meldung aus einer DLQ
+  PROCEDURE set_incident(p_corr IN VARCHAR2, p_sys_id IN VARCHAR2, p_number IN VARCHAR2, p_alarm_step IN VARCHAR2, o_result OUT VARCHAR2);
+  -- Incident Task zum Vorgang merken (ab 0.31)
+  PROCEDURE set_task(p_corr IN VARCHAR2, p_sys_id IN VARCHAR2, p_number IN VARCHAR2, o_result OUT VARCHAR2);
+  -- Incident wurde von BeyondFlow aufgeloest (ab 0.31)
+  PROCEDURE set_resolved(p_corr IN VARCHAR2, o_result OUT VARCHAR2);
+END cx_bf_tracking;
+/
+
+CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_tracking AS
+
+  FUNCTION step_name(p NUMBER) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN CASE p WHEN 1 THEN 'CRM-Auftrag anlegen' WHEN 2 THEN 'SAP-Auftrag anlegen' WHEN 3 THEN 'SAP-Nummer an Salesforce melden' ELSE 'abgeschlossen' END;
+  END;
+
+  FUNCTION step_system(p NUMBER) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN CASE p WHEN 1 THEN 'BeyondCRM' WHEN 2 THEN 'SAP S/4HANA' WHEN 3 THEN 'Salesforce' ELSE '-' END;
+  END;
+
+  FUNCTION utc(p_iso VARCHAR2) RETURN DATE IS
+  BEGIN
+    IF p_iso IS NULL THEN RETURN NULL; END IF;
+    -- Salesforce: 2026-12-22T14:03:11.000+0000
+    RETURN CAST(SYS_EXTRACT_UTC(TO_TIMESTAMP_TZ(p_iso, 'YYYY-MM-DD"T"HH24:MI:SS.FFTZHTZM')) AS DATE);
+  EXCEPTION WHEN OTHERS THEN RETURN NULL;
+  END;
+
+  FUNCTION fmt(d DATE) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN TO_CHAR(d, 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
+  END;
+
+  PROCEDURE begin_track(p_opty IN VARCHAR2, p_label IN VARCHAR2, p_won_at IN VARCHAR2, o_corr OUT VARCHAR2) IS
+    l_t0 DATE;
+  BEGIN
+    BEGIN
+      SELECT corr_id INTO o_corr FROM siebel.cx_bf_track WHERE opty_ext_id = p_opty;
+      RETURN;
+    EXCEPTION WHEN NO_DATA_FOUND THEN NULL;
+    END;
+    l_t0 := LEAST(NVL(utc(p_won_at), SYSDATE), SYSDATE);
+    FOR i IN 1 .. 5 LOOP
+      o_corr := 'BF-' || TO_CHAR(SYSDATE, 'YYYYMMDD') || '-' || DBMS_RANDOM.STRING('X', 6);
+      BEGIN
+        INSERT INTO siebel.cx_bf_track (corr_id, opty_ext_id, label, t0, step, due_dt, status_cd)
+        VALUES (o_corr, p_opty, SUBSTR(p_label, 1, 200), l_t0, 1, NULL, 'Laeuft');
+        COMMIT;
+        RETURN;
+      EXCEPTION WHEN DUP_VAL_ON_INDEX THEN
+        -- gleichzeitig angelegt (UNIQUE auf der Opportunity) oder ID schon vergeben
+        BEGIN
+          SELECT corr_id INTO o_corr FROM siebel.cx_bf_track WHERE opty_ext_id = p_opty;
+          RETURN;
+        EXCEPTION WHEN NO_DATA_FOUND THEN NULL;
+        END;
+      END;
+    END LOOP;
+    RAISE_APPLICATION_ERROR(-20300, 'Korrelations-ID konnte nicht vergeben werden');
+  END begin_track;
+
+  PROCEDURE link_order(p_corr IN VARCHAR2, p_order_num IN VARCHAR2, o_result OUT VARCHAR2) IS
+    l_id VARCHAR2(15); l_created DATE;
+  BEGIN
+    SELECT row_id, created INTO l_id, l_created FROM siebel.s_order WHERE order_num = p_order_num AND ROWNUM = 1;
+    UPDATE siebel.cx_bf_track
+       SET order_id = l_id, order_num = p_order_num,
+           t1 = NVL(t1, GREATEST(l_created, t0)), last_upd = SYSDATE
+     WHERE corr_id = p_corr;
+    o_result := CASE WHEN SQL%ROWCOUNT > 0 THEN 'OK' ELSE 'UNBEKANNT' END;
+    COMMIT;
+  EXCEPTION WHEN NO_DATA_FOUND THEN o_result := 'UNBEKANNT';
+  END link_order;
+
+  PROCEDURE corr_for_order(p_order_num IN VARCHAR2, o_corr OUT VARCHAR2) IS
+  BEGIN
+    SELECT corr_id INTO o_corr FROM (
+      SELECT t.corr_id FROM siebel.cx_bf_track t WHERE t.order_num = p_order_num
+      UNION ALL
+      SELECT t.corr_id
+        FROM siebel.cx_bf_track t
+        JOIN siebel.s_ext_ref e ON e.tbl_name = 'S_ORDER' AND e.ext_sys_cd = 'SFDC' AND e.ext_id = t.opty_ext_id
+        JOIN siebel.s_order o ON o.row_id = e.record_id
+       WHERE o.order_num = p_order_num)
+    WHERE ROWNUM = 1;
+  EXCEPTION WHEN NO_DATA_FOUND THEN o_corr := '-';
+  END corr_for_order;
+
+  PROCEDURE note(p_corr IN VARCHAR2, p_order_num IN VARCHAR2, p_msg IN VARCHAR2, o_result OUT VARCHAR2) IS
+    l_corr VARCHAR2(40) := p_corr;
+  BEGIN
+    IF (l_corr IS NULL OR l_corr = '-') AND p_order_num IS NOT NULL THEN corr_for_order(p_order_num, l_corr); END IF;
+    UPDATE siebel.cx_bf_track SET last_err = SUBSTR(p_msg, 1, 2000), last_err_dt = SYSDATE, last_upd = SYSDATE
+     WHERE corr_id = l_corr;
+    o_result := CASE WHEN SQL%ROWCOUNT > 0 THEN 'OK' ELSE 'UNBEKANNT' END;
+    COMMIT;
+  END note;
+
   -- Fachliche Pruefung wie cx_bf_sap.next_order: NULL = Auftrag ist fuer SAP vollstaendig
   FUNCTION data_err(p_order VARCHAR2) RETURN VARCHAR2 IS
     l_acc VARCHAR2(200); l_kunnr VARCHAR2(50); l_cfg NUMBER; l_items NUMBER := 0;
@@ -137,7 +239,7 @@ CREATE OR REPLACE PACKAGE siebel.cx_bf_tracking AS
   BEGIN
     l_todo := CASE
       WHEN p_err LIKE '%hat keine SAP-Kundennummer%' THEN
-        '1. In SAP S/4HANA den Debitor fuer ''' || quoted(p_err) || ''' anlegen (oder den vorhandenen Debitor ermitteln).' || CHR(10)
+        '1. In SAP S/4HANA den Debitor für ''' || quoted(p_err) || ''' anlegen (oder den vorhandenen Debitor ermitteln).' || CHR(10)
         || '2. Im CRM beim Account unter Externe IDs die Kundennummer mit System SAP_S4 eintragen.'
       WHEN p_err LIKE '%hat keine SAP-Materialnummer%' THEN
         '1. In SAP S/4HANA die Materialnummer zu ''' || quoted(p_err) || ''' ermitteln (bzw. das Material anlegen).' || CHR(10)
@@ -145,7 +247,7 @@ CREATE OR REPLACE PACKAGE siebel.cx_bf_tracking AS
       WHEN p_err LIKE 'Produktcode%gibt es im CRM nicht%' THEN
         'Im CRM das Produkt mit dieser Artikel-Nr. anlegen (oder in Salesforce den Produktcode korrigieren).'
       WHEN p_err LIKE '%ist noch nicht im CRM%' THEN
-        'Pruefen, warum der Account nicht aus Salesforce ins CRM übernommen wurde, und ihn anlegen.'
+        'Prüfen, warum der Account nicht aus Salesforce ins CRM übernommen wurde, und ihn anlegen.'
       WHEN p_err LIKE 'SAP-Konfiguration%' THEN
         'Im CRM die Werteliste SAP_S4_CONFIG (VKORG, VTWEG, SPART, AUART) vervollständigen.'
       ELSE 'Fehler analysieren und beheben.'
@@ -307,210 +409,6 @@ CREATE OR REPLACE PACKAGE siebel.cx_bf_tracking AS
       o.put('t2', fmt(r.t2));
       o.put('t3', fmt(r.t3));
       a.append(o);
-    END LOOP;
-    COMMIT;
-    o_json := a.to_string;
-  END overdue;
-
-  PROCEDURE incident_of(p_corr IN VARCHAR2, o_sys_id OUT VARCHAR2, o_number OUT VARCHAR2, o_label OUT VARCHAR2, o_opty OUT VARCHAR2);
-  -- Incident merken; p_alarm_step > 0: dieser Schritt ist gemeldet (Soll-Zeit), 0: Meldung aus einer DLQ
-  PROCEDURE set_incident(p_corr IN VARCHAR2, p_sys_id IN VARCHAR2, p_number IN VARCHAR2, p_alarm_step IN VARCHAR2, o_result OUT VARCHAR2);
-  -- Incident Task zum Vorgang merken (ab 0.31)
-  PROCEDURE set_task(p_corr IN VARCHAR2, p_sys_id IN VARCHAR2, p_number IN VARCHAR2, o_result OUT VARCHAR2);
-  -- Incident wurde von BeyondFlow aufgeloest (ab 0.31)
-  PROCEDURE set_resolved(p_corr IN VARCHAR2, o_result OUT VARCHAR2);
-END cx_bf_tracking;
-/
-
-CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_tracking AS
-
-  FUNCTION step_name(p NUMBER) RETURN VARCHAR2 IS
-  BEGIN
-    RETURN CASE p WHEN 1 THEN 'CRM-Auftrag anlegen' WHEN 2 THEN 'SAP-Auftrag anlegen' WHEN 3 THEN 'SAP-Nummer an Salesforce melden' ELSE 'abgeschlossen' END;
-  END;
-
-  FUNCTION step_system(p NUMBER) RETURN VARCHAR2 IS
-  BEGIN
-    RETURN CASE p WHEN 1 THEN 'BeyondCRM' WHEN 2 THEN 'SAP S/4HANA' WHEN 3 THEN 'Salesforce' ELSE '-' END;
-  END;
-
-  FUNCTION utc(p_iso VARCHAR2) RETURN DATE IS
-  BEGIN
-    IF p_iso IS NULL THEN RETURN NULL; END IF;
-    -- Salesforce: 2026-12-22T14:03:11.000+0000
-    RETURN CAST(SYS_EXTRACT_UTC(TO_TIMESTAMP_TZ(p_iso, 'YYYY-MM-DD"T"HH24:MI:SS.FFTZHTZM')) AS DATE);
-  EXCEPTION WHEN OTHERS THEN RETURN NULL;
-  END;
-
-  FUNCTION fmt(d DATE) RETURN VARCHAR2 IS
-  BEGIN
-    RETURN TO_CHAR(d, 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
-  END;
-
-  PROCEDURE begin_track(p_opty IN VARCHAR2, p_label IN VARCHAR2, p_won_at IN VARCHAR2, o_corr OUT VARCHAR2) IS
-    l_t0 DATE;
-  BEGIN
-    BEGIN
-      SELECT corr_id INTO o_corr FROM siebel.cx_bf_track WHERE opty_ext_id = p_opty;
-      RETURN;
-    EXCEPTION WHEN NO_DATA_FOUND THEN NULL;
-    END;
-    l_t0 := LEAST(NVL(utc(p_won_at), SYSDATE), SYSDATE);
-    FOR i IN 1 .. 5 LOOP
-      o_corr := 'BF-' || TO_CHAR(SYSDATE, 'YYYYMMDD') || '-' || DBMS_RANDOM.STRING('X', 6);
-      BEGIN
-        INSERT INTO siebel.cx_bf_track (corr_id, opty_ext_id, label, t0, step, due_dt, status_cd)
-        VALUES (o_corr, p_opty, SUBSTR(p_label, 1, 200), l_t0, 1, NULL, 'Laeuft');
-        COMMIT;
-        RETURN;
-      EXCEPTION WHEN DUP_VAL_ON_INDEX THEN
-        -- gleichzeitig angelegt (UNIQUE auf der Opportunity) oder ID schon vergeben
-        BEGIN
-          SELECT corr_id INTO o_corr FROM siebel.cx_bf_track WHERE opty_ext_id = p_opty;
-          RETURN;
-        EXCEPTION WHEN NO_DATA_FOUND THEN NULL;
-        END;
-      END;
-    END LOOP;
-    RAISE_APPLICATION_ERROR(-20300, 'Korrelations-ID konnte nicht vergeben werden');
-  END begin_track;
-
-  PROCEDURE link_order(p_corr IN VARCHAR2, p_order_num IN VARCHAR2, o_result OUT VARCHAR2) IS
-    l_id VARCHAR2(15); l_created DATE;
-  BEGIN
-    SELECT row_id, created INTO l_id, l_created FROM siebel.s_order WHERE order_num = p_order_num AND ROWNUM = 1;
-    UPDATE siebel.cx_bf_track
-       SET order_id = l_id, order_num = p_order_num,
-           t1 = NVL(t1, GREATEST(l_created, t0)), last_upd = SYSDATE
-     WHERE corr_id = p_corr;
-    o_result := CASE WHEN SQL%ROWCOUNT > 0 THEN 'OK' ELSE 'UNBEKANNT' END;
-    COMMIT;
-  EXCEPTION WHEN NO_DATA_FOUND THEN o_result := 'UNBEKANNT';
-  END link_order;
-
-  PROCEDURE corr_for_order(p_order_num IN VARCHAR2, o_corr OUT VARCHAR2) IS
-  BEGIN
-    SELECT corr_id INTO o_corr FROM (
-      SELECT t.corr_id FROM siebel.cx_bf_track t WHERE t.order_num = p_order_num
-      UNION ALL
-      SELECT t.corr_id
-        FROM siebel.cx_bf_track t
-        JOIN siebel.s_ext_ref e ON e.tbl_name = 'S_ORDER' AND e.ext_sys_cd = 'SFDC' AND e.ext_id = t.opty_ext_id
-        JOIN siebel.s_order o ON o.row_id = e.record_id
-       WHERE o.order_num = p_order_num)
-    WHERE ROWNUM = 1;
-  EXCEPTION WHEN NO_DATA_FOUND THEN o_corr := '-';
-  END corr_for_order;
-
-  PROCEDURE note(p_corr IN VARCHAR2, p_order_num IN VARCHAR2, p_msg IN VARCHAR2, o_result OUT VARCHAR2) IS
-    l_corr VARCHAR2(40) := p_corr;
-  BEGIN
-    IF (l_corr IS NULL OR l_corr = '-') AND p_order_num IS NOT NULL THEN corr_for_order(p_order_num, l_corr); END IF;
-    UPDATE siebel.cx_bf_track SET last_err = SUBSTR(p_msg, 1, 2000), last_err_dt = SYSDATE, last_upd = SYSDATE
-     WHERE corr_id = l_corr;
-    o_result := CASE WHEN SQL%ROWCOUNT > 0 THEN 'OK' ELSE 'UNBEKANNT' END;
-    COMMIT;
-  END note;
-
-  PROCEDURE overdue(p_sla1 IN VARCHAR2, p_sla2 IN VARCHAR2, p_sla3 IN VARCHAR2, o_json OUT VARCHAR2) IS
-    a      json_array_t := json_array_t();
-    o      json_object_t;
-    l_sla1 NUMBER := NVL(TO_NUMBER(p_sla1), 15);
-    l_sla2 NUMBER := NVL(TO_NUMBER(p_sla2), 30);
-    l_sla3 NUMBER := NVL(TO_NUMBER(p_sla3), 10);
-    l_ord  VARCHAR2(15); l_num VARCHAR2(30); l_created DATE; l_erp VARCHAR2(50);
-    l_t1 DATE; l_t2 DATE; l_t3 DATE; l_step NUMBER; l_due DATE; l_msg VARCHAR2(2000); l_err VARCHAR2(2000);
-    l_ob_status VARCHAR2(30); l_ob_err VARCHAR2(2000); l_ob_retry NUMBER; l_proc DATE;
-    l_out DATE; l_hash VARCHAR2(64);
-  BEGIN
-    FOR r IN (SELECT * FROM siebel.cx_bf_track WHERE step < 4 ORDER BY t0 FOR UPDATE SKIP LOCKED) LOOP
-      l_ord := r.order_id; l_num := r.order_num; l_erp := r.sap_vbeln;
-      l_t1 := r.t1; l_t2 := r.t2; l_t3 := r.t3;
-      l_msg := NULL; l_err := NULL; l_proc := NULL; l_out := NULL; l_hash := NULL; l_ob_status := NULL; l_ob_err := NULL; l_ob_retry := NULL;
-
-      -- T1: CRM-Auftrag zur Opportunity
-      IF l_ord IS NULL THEN
-        BEGIN
-          SELECT o.row_id, o.order_num, o.created INTO l_ord, l_num, l_created
-            FROM siebel.s_ext_ref e JOIN siebel.s_order o ON o.row_id = e.record_id
-           WHERE e.tbl_name = 'S_ORDER' AND e.ext_sys_cd = 'SFDC' AND e.ext_id = r.opty_ext_id AND ROWNUM = 1;
-          l_t1 := NVL(l_t1, GREATEST(l_created, r.t0));
-        EXCEPTION WHEN NO_DATA_FOUND THEN NULL;
-        END;
-      END IF;
-
-      -- T2: SAP-Auftrag angelegt
-      IF l_ord IS NOT NULL AND l_t2 IS NULL THEN
-        SELECT MAX(erp_order_num) INTO l_erp FROM siebel.s_order WHERE row_id = l_ord;
-        IF l_erp IS NOT NULL THEN
-          SELECT MAX(processed_dt) INTO l_proc FROM siebel.s_int_outbox
-           WHERE ext_sys_cd = 'SAP_S4' AND tbl_name = 'S_ORDER' AND record_id = l_ord AND status_cd = 'Verarbeitet';
-          l_t2 := GREATEST(NVL(l_proc, SYSDATE), NVL(l_t1, r.t0));
-          l_t1 := NVL(l_t1, l_t2);
-        END IF;
-      END IF;
-
-      -- T3: Salesforce hat den Stand mit SAP-Nummer erhalten
-      IF l_t2 IS NOT NULL AND l_t3 IS NULL THEN
-        BEGIN
-          SELECT last_out_dt, crm_hash INTO l_out, l_hash FROM siebel.cx_bf_sync_state
-           WHERE tbl_name = 'S_ORDER' AND row_id = l_ord AND ext_sys_cd = 'SFDC';
-          IF l_out >= l_t2 AND l_hash = siebel.cx_bf_sfdc.order_hash(l_ord) THEN l_t3 := l_out; END IF;
-        EXCEPTION WHEN NO_DATA_FOUND THEN NULL;
-        END;
-      END IF;
-
-      l_step := CASE WHEN l_t1 IS NULL THEN 1 WHEN l_t2 IS NULL THEN 2 WHEN l_t3 IS NULL THEN 3 ELSE 4 END;
-      l_due  := CASE l_step WHEN 1 THEN r.t0 + l_sla1 / 1440 WHEN 2 THEN l_t1 + l_sla2 / 1440 WHEN 3 THEN l_t2 + l_sla3 / 1440 END;
-
-      UPDATE siebel.cx_bf_track
-         SET order_id = l_ord, order_num = l_num, sap_vbeln = l_erp, t1 = l_t1, t2 = l_t2, t3 = l_t3,
-             step = l_step, due_dt = l_due,
-             status_cd = CASE WHEN l_step = 4 THEN 'Abgeschlossen' WHEN SYSDATE > l_due THEN 'Ueberfaellig' ELSE 'Laeuft' END,
-             last_err = CASE WHEN l_step <> r.step THEN NULL ELSE last_err END,
-             last_upd = SYSDATE
-       WHERE corr_id = r.corr_id;
-
-      IF l_step < 4 AND SYSDATE > l_due AND NVL(r.alarm_step, 0) <> l_step AND a.get_size < 20 THEN
-        l_msg := CASE WHEN l_step = r.step THEN r.last_err END;
-        l_err := l_msg;
-        IF l_step = 2 THEN
-          BEGIN
-            SELECT status_cd, err_msg, NVL(retry_cnt, 0) INTO l_ob_status, l_ob_err, l_ob_retry FROM (
-              SELECT status_cd, err_msg, retry_cnt FROM siebel.s_int_outbox
-               WHERE ext_sys_cd = 'SAP_S4' AND tbl_name = 'S_ORDER' AND record_id = l_ord ORDER BY created DESC)
-             WHERE ROWNUM = 1;
-            l_msg := 'Outbox-Status ' || l_ob_status || ', Versuche ' || l_ob_retry
-                     || CASE WHEN l_ob_err IS NOT NULL THEN ': ' || l_ob_err END;
-            l_err := NVL(l_ob_err, l_err);
-          EXCEPTION WHEN NO_DATA_FOUND THEN
-            l_msg := NVL(l_msg, 'Kein Outbox-Eintrag zum Auftrag ' || l_num || ' - Auftrag wurde nicht an SAP uebergeben');
-          END;
-        END IF;
-        IF l_msg IS NULL THEN
-          l_msg := CASE l_step
-                     WHEN 1 THEN 'Zur Opportunity gibt es noch keinen CRM-Auftrag'
-                     WHEN 3 THEN 'Salesforce-Opportunity hat die SAP-Nummer ' || l_erp || ' noch nicht erhalten'
-                   END;
-        END IF;
-        o := json_object_t();
-        o.put('source', 'soll-zeit');
-        o.put('correlationId', r.corr_id);
-        o.put('step', l_step);
-        o.put('stepName', step_name(l_step));
-        o.put('system', step_system(l_step));
-        o.put('message', l_msg);
-        -- konkreter Fehler (leer = Vorgang haengt ohne bekannte Ursache)
-        o.put('error', l_err);
-        o.put('label', r.label);
-        o.put('oppId', r.opty_ext_id);
-        o.put('orderNum', l_num);
-        o.put('sapVbeln', l_erp);
-        o.put('since', fmt(CASE l_step WHEN 1 THEN r.t0 WHEN 2 THEN l_t1 ELSE l_t2 END));
-        o.put('due', fmt(l_due));
-        o.put('slaMin', CASE l_step WHEN 1 THEN l_sla1 WHEN 2 THEN l_sla2 ELSE l_sla3 END);
-        a.append(o);
-      END IF;
     END LOOP;
     COMMIT;
     o_json := a.to_string;
