@@ -190,6 +190,21 @@
             name: bfReq
             simple: "${body}"
         - setProperty:
+            name: taskGroup
+            simple: "{{bf.track.task.group:Service Desk}}"
+        - setProperty:
+            name: bfSource
+            jq:
+              expression: '.source // "-"'
+              resultType: java.lang.String
+        - filter:
+            description: "Vorgang abgeschlossen -> Task schliessen, Incident aufloesen"
+            simple: "${exchangeProperty.bfSource} == 'geloest'"
+            steps:
+              - to:
+                  uri: direct:bf-incident-resolve
+              - stop: {}
+        - setProperty:
             name: corrId
             jq:
               expression: '.correlationId // "-"'
@@ -202,7 +217,7 @@
         - setProperty:
             name: alarmStep
             jq:
-              expression: 'if .source == "soll-zeit" then (.step | tostring) else "0" end'
+              expression: 'if .source == "soll-zeit" or .source == "fehler" then (.step | tostring) else "0" end'
               resultType: java.lang.String
         - setProperty:
             name: detected
@@ -249,11 +264,13 @@
                         "System: " + (.system // "-"),
                         "Fehlermeldung: " + (.message // "-"),
                         "Ursache: " + (if (.source != "soll-zeit") or ((.error // "") != "") then "Fehler bei der Verarbeitung (Daten/Umsystem)" else "keine Rückmeldung innerhalb der Soll-Zeit" end),
+                        (if (.taskShort // "") != "" then "Massnahme: " + .taskShort + " (Incident Task an " + property("taskGroup") + ")" else empty end),
                         "Opportunity: " + (.label // property("dbLabel") // "-") + " (" + (.oppId // property("dbOppId") // "-") + ")",
                         "CRM-Auftrag: " + (.orderNum // "-"),
                         "SAP-Auftrag: " + (.sapVbeln // "-"),
                         (if .source == "soll-zeit"
                           then "Soll-Zeit: " + (.slaMin | tostring) + " Min. ab " + (.since // "-") + ", fällig " + (.due // "-") + " (UTC)"
+                          elif .source == "fehler" then "Quelle: Fehler sofort erkannt (Soll-Zeit " + (.slaMin | tostring) + " Min. nicht abgewartet)"
                           else "Quelle: Dead-Letter-Topic " + (.topic // "-") end),
                         "Erkannt: " + property("detected") + " (UTC) durch BeyondFlow"
                       ] | join("\n")
@@ -271,7 +288,7 @@
                                 {
                                   "short_description": (("BeyondFlow " + (.correlationId // "-") + ": "
                                     + (if (.source != "soll-zeit") or ((.error // "") != "")
-                                        then (.stepName // "-") + " fehlgeschlagen – " + ((if .source == "soll-zeit" then .error else .message end) // "-")
+                                        then (.stepName // "-") + " fehlgeschlagen – " + (((if .source == "dlq" then .message else (.error // .message) end) // "-") | sub(" \\(Externe IDs[^)]*\\)"; ""))
                                         else (.stepName // "-") + ": keine Rückmeldung seit " + (.slaMin | tostring) + " Min." end)
                                     + " – " + (.label // property("dbLabel") // .orderNum // "-"))[0:160]),
                                   "description": property("bfText"),
@@ -289,7 +306,7 @@
                           jq:
                             expression: |-
                               {
-                                "work_notes": ((if .source != "soll-zeit" then "Fehler (Dead-Letter-Topic)" else (if (.error // "") != "" then "Weiterer Fehler" else "Keine Rückmeldung innerhalb der Soll-Zeit" end) end) + "\n" + property("bfText"))
+                                "work_notes": ((if .source == "dlq" then "Fehler (Dead-Letter-Topic)" elif .source == "fehler" then "Fehler erkannt" else (if (.error // "") != "" then "Weiterer Fehler" else "Keine Rückmeldung innerhalb der Soll-Zeit" end) end) + "\n" + property("bfText"))
                               }
               - marshal:
                   json:
@@ -324,6 +341,70 @@
                         - log:
                             loggingLevel: WARN
                             message: "[${exchangeProperty.corrId}] Incident ${exchangeProperty.incNumberNew} in ServiceNow ${exchangeProperty.incAction}: Schritt ${exchangeProperty.reqStep}"
+                        - setBody:
+                            simple: "${exchangeProperty.bfReq}"
+                        - filter:
+                            description: "Bekannter Fehler: Incident Task an einen Mitarbeiter (fehlende Daten nachtragen)"
+                            jq:
+                              expression: '(.taskShort // "") != ""'
+                            steps:
+                              - setProperty:
+                                  name: incForTask
+                                  simple: "${exchangeProperty.incSysIdNew}"
+                              - filter:
+                                  simple: "${exchangeProperty.incForTask} == null || ${exchangeProperty.incForTask} == ''"
+                                  steps:
+                                    - setProperty:
+                                        name: incForTask
+                                        simple: "${exchangeProperty.snowSysId}"
+                              - setBody:
+                                  jq:
+                                    expression: |-
+                                      {
+                                        "incident": property("incForTask"),
+                                        "short_description": .taskShort,
+                                        "description": .taskText,
+                                        "assignment_group": property("taskGroup"),
+                                        "priority": "3"
+                                      }
+                              - marshal:
+                                  json:
+                                    library: Jackson
+                              - setProperty:
+                                  name: snowSysId
+                                  constant: ""
+                              - to:
+                                  uri: kamelet:servicenow-write
+                                  parameters:
+                                    instance: "{{bf.snow.instance}}"
+                                    table: incident_task
+                              - choice:
+                                  when:
+                                    - jq:
+                                        expression: .ok
+                                      steps:
+                                        - setProperty:
+                                            name: taskSysId
+                                            jq:
+                                              expression: '.sysId // ""'
+                                              resultType: java.lang.String
+                                        - setProperty:
+                                            name: taskNumber
+                                            jq:
+                                              expression: '.number // ""'
+                                              resultType: java.lang.String
+                                        - to:
+                                            uri: "sql-stored:siebel.cx_bf_tracking.set_task(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.taskSysId},VARCHAR ${exchangeProperty.taskNumber},OUT VARCHAR result)"
+                                            parameters:
+                                              dataSource: "#crmdb"
+                                        - log:
+                                            loggingLevel: WARN
+                                            message: "[${exchangeProperty.corrId}] Incident Task ${exchangeProperty.taskNumber} an ${exchangeProperty.taskGroup}"
+                                  otherwise:
+                                    steps:
+                                      - log:
+                                          loggingLevel: ERROR
+                                          message: "[${exchangeProperty.corrId}] Incident Task nicht angelegt: ${body}"
                   otherwise:
                     steps:
                       - log:
@@ -336,3 +417,104 @@
                   - log:
                       loggingLevel: ERROR
                       message: "[${exchangeProperty.corrId}] Incident nicht erzeugt: ${exception.message}"
+- route:
+    id: bf-incident-resolve
+    description: "Vorgang nach Nachpflege automatisch abgeschlossen: Incident Task schliessen, Incident mit Resolution Code und Resolution Notes aufloesen (Resolved by = BeyondFlow-Benutzer)"
+    from:
+      uri: direct:bf-incident-resolve
+      steps:
+        - setProperty:
+            name: corrId
+            jq:
+              expression: '.correlationId // "-"'
+              resultType: java.lang.String
+        - setProperty:
+            name: incNumber
+            jq:
+              expression: '.incNumber // "-"'
+              resultType: java.lang.String
+        - setProperty:
+            name: taskSysIdRes
+            jq:
+              expression: '.taskSysId // ""'
+              resultType: java.lang.String
+        - setProperty:
+            name: resNotes
+            jq:
+              resultType: java.lang.String
+              expression: |-
+                [
+                  "Ursache: " + ((.cause // "unbekannt") | sub(" \\(Externe IDs[^)]*\\)"; "")) + ".",
+                  "Behebung: Die fehlenden Daten wurden nachgetragen" + (if (.taskNumber // "") != "" then " (Incident Task " + .taskNumber + ")" else "" end) + ". BeyondFlow hat die Nachpflege " + (if (.fixed // "") != "" then "am " + .fixed + " (UTC) " else "" end) + "erkannt und den Vorgang automatisch fortgesetzt.",
+                  "Ergebnis: SAP-Auftrag " + (.sapVbeln // "-") + " zum CRM-Auftrag " + (.orderNum // "-") + " wurde automatisch erstellt und an Salesforce zurückgemeldet" + (if (.t3 // "") != "" then " (" + .t3 + " UTC)" else "" end) + ".",
+                  "Automatisch gelöst durch BeyondFlow (" + (.correlationId // "-") + ")."
+                ] | join("\n")
+        - doTry:
+            steps:
+              - filter:
+                  simple: "${exchangeProperty.taskSysIdRes} != ''"
+                  steps:
+                    - setProperty:
+                        name: snowSysId
+                        simple: "${exchangeProperty.taskSysIdRes}"
+                    - setBody:
+                        constant: "{}"
+                    - setBody:
+                        jq:
+                          expression: '{"state": "3", "work_notes": ("Erledigt – von BeyondFlow automatisch geschlossen.\n" + property("resNotes"))}'
+                    - marshal:
+                        json:
+                          library: Jackson
+                    - to:
+                        uri: kamelet:servicenow-write
+                        parameters:
+                          instance: "{{bf.snow.instance}}"
+                          table: incident_task
+              - setBody:
+                  simple: "${exchangeProperty.bfReq}"
+              - setProperty:
+                  name: snowSysId
+                  jq:
+                    expression: '.incSysId'
+                    resultType: java.lang.String
+              - setBody:
+                  jq:
+                    expression: |-
+                      {
+                        "state": "6",
+                        "close_code": "{{bf.track.close.code:Solution provided}}",
+                        "close_notes": property("resNotes"),
+                        "work_notes": "Vorgang abgeschlossen – Incident automatisch gelöst durch BeyondFlow."
+                      }
+              - marshal:
+                  json:
+                    library: Jackson
+              - to:
+                  uri: kamelet:servicenow-write
+                  parameters:
+                    instance: "{{bf.snow.instance}}"
+                    table: incident
+              - choice:
+                  when:
+                    - jq:
+                        expression: .ok
+                      steps:
+                        - to:
+                            uri: "sql-stored:siebel.cx_bf_tracking.set_resolved(VARCHAR ${exchangeProperty.corrId},OUT VARCHAR result)"
+                            parameters:
+                              dataSource: "#crmdb"
+                        - log:
+                            loggingLevel: WARN
+                            message: "[${exchangeProperty.corrId}] Incident ${exchangeProperty.incNumber} automatisch geloest"
+                  otherwise:
+                    steps:
+                      - log:
+                          loggingLevel: ERROR
+                          message: "[${exchangeProperty.corrId}] Incident ${exchangeProperty.incNumber} nicht geloest: ${body} - neuer Versuch in 1 Min."
+            doCatch:
+              - exception:
+                  - java.lang.Exception
+                steps:
+                  - log:
+                      loggingLevel: ERROR
+                      message: "[${exchangeProperty.corrId}] Aufloesen fehlgeschlagen: ${exception.message}"

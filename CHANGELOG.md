@@ -4,6 +4,13 @@ Versionsschema: `0.<Update-Nummer>`. Die installierte Version steht in `~/beyond
 Änderungen an Flows, die im Studio gespeichert werden, protokolliert BeyondFlow zusätzlich in `~/beyondflow/history.git`
 (`git --git-dir=~/beyondflow/history.git log --stat`).
 
+## 0.31 – 22.12.2026 – Sofort-Incident, Incident Task und automatische Auflösung
+- Bekannter Fehler (z. B. „Account … hat keine SAP-Kundennummer“) wird sofort als Incident gemeldet, nicht erst nach Ablauf der Soll-Zeit.
+- Dazu legt BeyondFlow einen Incident Task an die Fachgruppe an (`bf.track.task.group`, Standard „Service Desk“) mit genauer Anweisung, welche Daten in SAP und im CRM nachzutragen sind.
+- Selbstheilung: Jede Minute prüft BeyondFlow, ob der Datenfehler behoben ist, und übergibt den Auftrag dann erneut an SAP.
+- Ist der Vorgang danach abgeschlossen, schließt BeyondFlow den Task und löst den Incident (Status „Resolved“, Resolution Code `bf.track.close.code`, Standard „Solution provided“, Resolution Notes mit Ursache, Behebung und Ergebnis). Resolved by ist der BeyondFlow-Benutzer.
+- `CX_BF_TRACK` hat neue Spalten TASK_SYS_ID, TASK_NUMBER, ERR_CAUSE, FIX_DT, RES_DT. Skript `db/80_cx_bf_track.sql` erneut ausführen.
+
 ## 0.30 – 22.12.2026 – Incident nennt die Fehlerursache
 - Kurzbeschreibung des Incidents nennt jetzt die konkrete Ursache, z. B. „SAP-Auftrag anlegen fehlgeschlagen – Account … hat keine SAP-Kundennummer“. „Keine Rückmeldung seit n Min.“ steht nur noch, wenn ein Vorgang ohne bekannten Fehler hängt.
 - `CX_BF_TRACKING.overdue` liefert dafür das neue Feld `error` (konkreter Fehler aus CRM-Anlage oder SAP-Outbox). Skript `db/80_cx_bf_track.sql` erneut ausführen.
