@@ -1,6 +1,6 @@
 - route:
     id: crm-orders-to-sap
-    description: "BeyondCRM Auftrags-Outbox -> Kafka crm.order (Relay, alle 5 s). Die Outbox bleibt die Quelle der Wahrheit: nicht weitergegebene Eintraege holt claim_next nach 10 Min. erneut."
+    description: "BeyondCRM Auftrags-Outbox -> Kafka crm.order (Relay, alle 5 s), mit Korrelations-ID. Die Outbox bleibt die Quelle der Wahrheit: nicht weitergegebene Eintraege holt claim_next nach 10 Min. erneut."
     from:
       uri: timer:crm-orders-to-sap
       parameters:
@@ -16,22 +16,57 @@
         - filter:
             simple: "${body} != null"
             steps:
-              - setHeader:
+              - setProperty:
+                  name: orderJson
+                  simple: "${body}"
+              - setProperty:
                   name: bfKey
                   jq:
                     expression: '.orderNum // .outboxId'
                     resultType: java.lang.String
+              - setProperty:
+                  name: orderNum
+                  jq:
+                    expression: '.orderNum // ""'
+                    resultType: java.lang.String
+              - doTry:
+                  description: "Korrelations-ID zum Auftrag (nur Auftraege aus Opportunities haben eine)"
+                  steps:
+                    - to:
+                        uri: "sql-stored:siebel.cx_bf_track.corr_for_order(VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR corr)"
+                        parameters:
+                          dataSource: "#crmdb"
+                    - setProperty:
+                        name: corrId
+                        simple: "${body[corr]}"
+                  doCatch:
+                    - exception:
+                        - java.lang.Exception
+                      steps:
+                        - setProperty:
+                            name: corrId
+                            constant: "-"
+              - setBody:
+                  simple: "${exchangeProperty.orderJson}"
+              - setBody:
+                  jq:
+                    expression: '. + {"correlationId": property("corrId")}'
+              - marshal:
+                  json:
+                    library: Jackson
+              - convertBodyTo:
+                  type: java.lang.String
               - removeHeaders:
                   pattern: "*"
-                  excludePattern: bfKey
               - setHeader:
                   name: CamelKafkaKey
-                  simple: "${header.bfKey}"
-              - removeHeader:
-                  name: bfKey
+                  simple: "${exchangeProperty.bfKey}"
+              - setHeader:
+                  name: bfCorrelationId
+                  simple: "${exchangeProperty.corrId}"
               - to:
                   uri: kafka:crm.order
                   parameters:
                     brokers: "{{bf.kafka.brokers}}"
               - log:
-                  message: "Auftrag ${header.CamelKafkaKey} -> Kafka crm.order"
+                  message: "[${exchangeProperty.corrId}] Auftrag ${exchangeProperty.bfKey} -> Kafka crm.order"

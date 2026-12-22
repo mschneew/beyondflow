@@ -7,6 +7,7 @@ GRANT EXECUTE ON siebel.cx_bf_sap   TO beyondflow;
 GRANT EXECUTE ON siebel.cx_bf_sfdc  TO beyondflow;
 GRANT SELECT  ON siebel.cx_bf_order_v TO beyondflow;
 -- ab 0.19 (nach Skript 70): GRANT EXECUTE ON siebel.cx_bf_check TO beyondflow;
+-- ab 0.29 (nach Skript 80):  GRANT EXECUTE ON siebel.cx_bf_track TO beyondflow;
 
 -- Kontrolle: 5 Zeilen
 SELECT privilege, table_name FROM dba_tab_privs WHERE grantee = 'BEYONDFLOW' ORDER BY table_name;

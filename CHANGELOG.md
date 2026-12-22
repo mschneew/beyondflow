@@ -4,6 +4,20 @@ Versionsschema: `0.<Update-Nummer>`. Die installierte Version steht in `~/beyond
 Änderungen an Flows, die im Studio gespeichert werden, protokolliert BeyondFlow zusätzlich in `~/beyondflow/history.git`
 (`git --git-dir=~/beyondflow/history.git log --stat`).
 
+## 0.29 – 22.12.2026 – Korrelations-ID und fachliche Überwachung mit Incidents
+- Fall „Opportunity → SAP-Auftrag → zurück an den Vertrieb“ wird als Vorgang verfolgt:
+  - Schritt 0: gewonnene Opportunity, BeyondFlow vergibt die Korrelations-ID (`BF-JJJJMMTT-XXXXXX`).
+  - Schritt 1 CRM-Auftrag (Soll 15 Min.), Schritt 2 SAP-Auftrag (Soll 30 Min. nach Schritt 1), Schritt 3 SAP-Nummer in Salesforce (Soll 10 Min. nach Schritt 2). Einstellbar über `bf.track.sla.*`.
+- Neue Tabelle und neues Paket `CX_BF_TRACK` (Skript `db/80_cx_bf_track.sql`). Die Schritte werden aus Auftrag, Outbox und Salesforce-Abgleichsstand abgeleitet, auch wenn eine Route einen Schritt nicht meldet.
+- Korrelations-ID wird durchgereicht: im Nachrichteninhalt und als Kafka-Header `bfCorrelationId` (`crm.order`, `sap.order.status`, DLQs) und in jeder Log-Zeile der Kette (`[BF-…]`).
+- Neue Flow-Datei `snow-incident`:
+  - `bf-track-monitor`: prüft jede Minute die Soll-Zeiten.
+  - `bf-dlq-incident`: meldet Nachrichten aus `crm.order.dlq` und `sap.order.status.dlq` sofort.
+  - `bf-incident`: ein ServiceNow-Incident je Vorgang mit Korrelations-ID, hängendem Schritt, System und Fehlermeldung; weitere Meldungen als Arbeitsnotiz.
+- Neuer Konnektor `servicenow-write` (Table API, Anlegen und Ändern).
+- Fehlermeldungen der Opportunity-Übernahme und der Salesforce-Rückmeldung werden am Vorgang vermerkt und erscheinen im Incident.
+- Voraussetzung: Der ServiceNow-Integrationsbenutzer braucht Schreibrecht auf `incident` (z. B. Rolle `itil`).
+
 ## 0.28 – 26.11.2026 – Geheimnisse in OCI Vault
 - Optionaler Vault-Betrieb: Passwörter, Schlüssel und Tokens liegen in **OCI Vault** statt in `secrets.env` bzw. `/etc/sap-bridge.env`.
   - Anmeldung der VMs per Instance Principal (dynamische Gruppe), kein Zugangsschlüssel auf der Platte.

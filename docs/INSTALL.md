@@ -74,6 +74,7 @@ In der OCI-Konsole: Autonomous Database → **Database Actions → SQL**, angeme
 | `50_cx_bf_sfdc.sql` | Paket `CX_BF_SFDC`, Tabelle `CX_BF_SYNC_STATE` (Salesforce) |
 | `60_grants.sql` | Rechte von `BEYONDFLOW` zusammengefasst, mit Kontrolle (5 Zeilen) |
 | `70_cx_bf_check.sql` | Paket `CX_BF_CHECK`: nur lesende Prüfabfragen für Tests und Betrieb, im Studio unter `/api/crm/check/<typ>/<schlüssel>` |
+| `80_cx_bf_track.sql` | Tabelle und Paket `CX_BF_TRACK`: Vorgangsverfolgung Opportunity → SAP → Salesforce mit Korrelations-ID und Soll-Zeiten (ab 0.29), inklusive Grant |
 
 Ohne SAP oder Salesforce lassen sich die Skripte 30/40 bzw. 50 weglassen. Dann schlagen in `60_grants.sql` die zugehörigen Zeilen fehl; das ist unkritisch.
 
@@ -131,6 +132,7 @@ Den TNS-Alias (meist `<db>_low`) aus `tnsnames.ora` im ZIP notieren.
 
 1. Einen Integrationsbenutzer anlegen: *Web service access only*, ohne Ablauf des Passworts.
 2. Rollen: Lesezugriff auf `customer_account` und `customer_contact`, z. B. `snc_platform_rest_api_access` plus eine Rolle mit Leserecht auf diese Tabellen.
+   Für die fachliche Überwachung (4.2) zusätzlich Anlegen und Ändern von `incident`, z. B. Rolle `itil`.
 3. Den Instanznamen (`<instanz>` aus `<instanz>.service-now.com`) als `BF_SNOW_INSTANCE` notieren.
 
 ### 4.1 Ereignisse aus ServiceNow (empfohlen)
@@ -150,6 +152,23 @@ Ablauf: ServiceNow (Business Rule, async) → HTTPS `https://<Name>/ingest/servi
    - erzeugt den Signaturschlüssel `BF_SNOW_HMAC` in `secrets.env`.
 3. In ServiceNow die Systemeigenschaften, das Script Include und die Business Rules einrichten: siehe [`servicenow/README.md`](../servicenow/README.md). Den Schlüssel auf der VM anzeigen mit `grep BF_SNOW_HMAC ~/beyondflow/config/secrets.env` und selbst in die Eigenschaft `beyondflow.events.hmac_key` eintragen.
 4. Prüfen im Studio, Reiter **Ereignisse**: Eingang „bereit“ mit Let's-Encrypt-Zertifikat; nach einer Änderung in ServiceNow steigt „Angenommen“, das Topic `snow.events` hat keinen Rückstand.
+
+### 4.2 Fachliche Überwachung mit Incidents (ab 0.29)
+
+BeyondFlow verfolgt jede gewonnene Opportunity als Vorgang mit Korrelations-ID (`BF-JJJJMMTT-XXXXXX`) bis zur Rückmeldung der SAP-Nummer an Salesforce. Wird eine Soll-Zeit überschritten oder landet eine Nachricht der Auftragskette in einer DLQ, legt BeyondFlow in ServiceNow einen Incident an.
+
+| Schritt | System | Soll-Zeit (ab vorherigem Schritt) | Einstellung |
+|---|---|---|---|
+| 0 Opportunity gewonnen, Korrelations-ID vergeben | Salesforce → BeyondFlow | Start | – |
+| 1 CRM-Auftrag angelegt | BeyondCRM | 15 Min. | `bf.track.sla.crm` |
+| 2 SAP-Auftrag angelegt | SAP S/4HANA | 30 Min. | `bf.track.sla.sap` |
+| 3 Salesforce kennt die SAP-Nummer | Salesforce | 10 Min. | `bf.track.sla.sf` |
+
+- Ein Incident je Vorgang. Weitere Überschreitungen oder DLQ-Meldungen desselben Vorgangs kommen als Arbeitsnotiz dazu; BeyondFlow schließt keine Incidents.
+- Felder: Kurzbeschreibung mit Korrelations-ID und Schritt, Beschreibung mit hängendem Schritt, System, Fehlermeldung, Opportunity, CRM- und SAP-Auftrag, `correlation_id` = Korrelations-ID, `correlation_display` = BeyondFlow, Auswirkung und Dringlichkeit 2.
+- Geprüft wird jede Minute (Flow `bf-track-monitor`); DLQ-Meldungen aus `crm.order.dlq` und `sap.order.status.dlq` sofort (`bf-dlq-incident`).
+- Voraussetzungen: Skript `db/80_cx_bf_track.sql` und Schreibrecht des ServiceNow-Benutzers auf `incident` (Abschnitt 4, Punkt 2).
+- Soll-Zeiten ändern: in `~/beyondflow/config/application.properties` die Werte `bf.track.sla.*` (Minuten) setzen und die Laufzeit neu starten.
 
 ## 5. SAP-Gateway (optional)
 
@@ -287,9 +306,10 @@ Ein neues Geheimnis (z. B. `BF_AI_KEY`) legt man direkt im Vault unter genau die
    2. Innerhalb von Sekunden (Ereignis) bzw. 15 Minuten (Timer) muss im CRM ein Auftrag `AU-…` entstehen.
    3. Danach entsteht der SAP-Auftrag. Die Felder `BeyondCRM_Auftrag__c`, `SAP_Auftrag__c` und `ERP_Status__c` an der Opportunity sind gefüllt.
 5. **Log:** keine roten Einträge nach dem Start.
-6. **Ereignisse:** Im Reiter „Ereignisse“ läuft der Broker; alle Topics ohne Rückstand. Topics: `sf.opportunity`, `crm.order`, `sap.order.status`, `snow.events` und je ein Fehler-Topic `*.dlq` (mit „Erneut einspielen“).
-7. **SAP-Gateway** (wenn angebunden): Im Reiter „SAP-Gateway“ sind Dienst, Gateway-Prozess und Warteschlange grün.
-8. **Gegenprobe im CRM ohne Datenbank-Anmeldung** (bei offenem Tunnel), Beispiele:
+6. **Überwachung** (ab 0.29): Im Log trägt jede Zeile der Auftragskette die Korrelations-ID, z. B. `[BF-20261222-K3M9QZ] Auftrag AU-… -> SAP …`. Gegenprobe in der Datenbank: `select corr_id, step, status_cd, t0, t1, t2, t3, inc_number from siebel.cx_bf_track order by t0 desc`.
+7. **Ereignisse:** Im Reiter „Ereignisse“ läuft der Broker; alle Topics ohne Rückstand. Topics: `sf.opportunity`, `crm.order`, `sap.order.status`, `snow.events` und je ein Fehler-Topic `*.dlq` (mit „Erneut einspielen“).
+8. **SAP-Gateway** (wenn angebunden): Im Reiter „SAP-Gateway“ sind Dienst, Gateway-Prozess und Warteschlange grün.
+9. **Gegenprobe im CRM ohne Datenbank-Anmeldung** (bei offenem Tunnel), Beispiele:
    - `http://localhost:8080/api/crm/check/auftrag/AU-2026-0408`
    - `…/account/<ROW_ID>`
    - `…/kontakt/<ROW_ID>`

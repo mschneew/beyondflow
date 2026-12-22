@@ -8,6 +8,10 @@ bf.sap.gateway=@BF_SAP_GATEWAY@
 bf.sf.url=@BF_SF_URL@
 bf.snow.instance=@BF_SNOW_INSTANCE@
 bf.kafka.brokers=127.0.0.1:9092
+# Fachliche Ueberwachung: Soll-Zeiten in Minuten je Schritt, ab dem vorherigen Schritt
+bf.track.sla.crm=15
+bf.track.sla.sap=30
+bf.track.sla.sf=10
 # Ereignis-Eingang nur lokal
 camel.server.enabled=true
 camel.server.host=127.0.0.1

@@ -35,12 +35,37 @@
                   jq:
                     expression: .neu
                     resultType: java.lang.String
+              - setProperty:
+                  name: corrId
+                  jq:
+                    expression: '.correlationId // "-"'
+                    resultType: java.lang.String
+              - filter:
+                  description: "Statusaenderung aus dem SAP-Abgleich: Korrelations-ID nachschlagen"
+                  simple: "${exchangeProperty.corrId} == '-'"
+                  steps:
+                    - doTry:
+                        steps:
+                          - to:
+                              uri: "sql-stored:siebel.cx_bf_track.corr_for_order(VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR corr)"
+                              parameters:
+                                dataSource: "#crmdb"
+                          - setProperty:
+                              name: corrId
+                              simple: "${body[corr]}"
+                        doCatch:
+                          - exception:
+                              - java.lang.Exception
+                            steps:
+                              - setProperty:
+                                  name: corrId
+                                  constant: "-"
               - to:
                   uri: "sql-stored:siebel.cx_bf_sap.set_erp_status(VARCHAR ${exchangeProperty.sapVbeln},VARCHAR ${exchangeProperty.newStatus},OUT VARCHAR result)"
                   parameters:
                     dataSource: "#crmdb"
               - log:
-                  message: "Auftrag ${exchangeProperty.orderNum} (SAP ${exchangeProperty.sapVbeln}): ERP-Status ${exchangeProperty.oldStatus} -> ${exchangeProperty.newStatus}"
+                  message: "[${exchangeProperty.corrId}] Auftrag ${exchangeProperty.orderNum} (SAP ${exchangeProperty.sapVbeln}): ERP-Status ${exchangeProperty.oldStatus} -> ${exchangeProperty.newStatus}"
               - to:
                   description: "Rueckmeldung an Salesforce sofort anstossen"
                   uri: seda:crm-orders-to-sf-sync
@@ -52,7 +77,7 @@
                 steps:
                   - log:
                       loggingLevel: ERROR
-                      message: "SAP-Status fuer Auftrag ${exchangeProperty.orderNum} nicht ins CRM geschrieben: ${exception.message} - abgelegt in sap.order.status.dlq"
+                      message: "[${exchangeProperty.corrId}] SAP-Status fuer Auftrag ${exchangeProperty.orderNum} nicht ins CRM geschrieben: ${exception.message} - abgelegt in sap.order.status.dlq"
                   - setBody:
                       simple: "${exchangeProperty.bfEvent}"
                   - removeHeaders:
@@ -60,6 +85,9 @@
                   - setHeader:
                       name: CamelKafkaKey
                       simple: "${exchangeProperty.orderNum}"
+                  - setHeader:
+                      name: bfCorrelationId
+                      simple: "${exchangeProperty.corrId}"
                   - setHeader:
                       name: bfFehler
                       simple: "${exception.message}"

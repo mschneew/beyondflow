@@ -25,6 +25,11 @@
                   jq:
                     expression: '.orderNum // "?"'
                     resultType: java.lang.String
+              - setProperty:
+                  name: corrId
+                  jq:
+                    expression: '.correlationId // "-"'
+                    resultType: java.lang.String
               - choice:
                   when:
                     - description: "Fachlich unvollstaendig"
@@ -45,7 +50,7 @@
                               dataSource: "#crmdb"
                         - log:
                             loggingLevel: WARN
-                            message: "Auftrag ${exchangeProperty.orderNum}: ${exchangeProperty.msg}"
+                            message: "[${exchangeProperty.corrId}] Auftrag ${exchangeProperty.orderNum}: ${exchangeProperty.msg}"
                     - description: "Schon in SAP"
                       jq:
                         expression: ".erpOrderNum != null"
@@ -63,7 +68,7 @@
                             parameters:
                               dataSource: "#crmdb"
                         - log:
-                            message: "Auftrag ${exchangeProperty.orderNum}: bereits SAP ${exchangeProperty.vbeln}"
+                            message: "[${exchangeProperty.corrId}] Auftrag ${exchangeProperty.orderNum}: bereits SAP ${exchangeProperty.vbeln}"
                   otherwise:
                     steps:
                       - setBody:
@@ -118,15 +123,18 @@
                                     parameters:
                                       dataSource: "#crmdb"
                                 - log:
-                                    message: "Auftrag ${exchangeProperty.orderNum} -> SAP ${exchangeProperty.vbeln} (${exchangeProperty.msg})"
+                                    message: "[${exchangeProperty.corrId}] Auftrag ${exchangeProperty.orderNum} -> SAP ${exchangeProperty.vbeln} (${exchangeProperty.msg})"
                                 - setBody:
                                     description: "Ereignis: SAP-Auftrag angelegt (Rueckmeldung an Salesforce ueber sap.order.status)"
-                                    simple: '{"orderNum":"${exchangeProperty.orderNum}","sapVbeln":"${exchangeProperty.vbeln}","alt":"Übergeben","neu":"Angelegt","quelle":"anlage"}'
+                                    simple: '{"orderNum":"${exchangeProperty.orderNum}","sapVbeln":"${exchangeProperty.vbeln}","alt":"Übergeben","neu":"Angelegt","quelle":"anlage","correlationId":"${exchangeProperty.corrId}"}'
                                 - removeHeaders:
                                     pattern: "*"
                                 - setHeader:
                                     name: CamelKafkaKey
                                     simple: "${exchangeProperty.orderNum}"
+                                - setHeader:
+                                    name: bfCorrelationId
+                                    simple: "${exchangeProperty.corrId}"
                                 - to:
                                     uri: kafka:sap.order.status
                                     parameters:
@@ -139,14 +147,14 @@
                                     dataSource: "#crmdb"
                               - log:
                                   loggingLevel: WARN
-                                  message: "Auftrag ${exchangeProperty.orderNum} -> SAP-Fehler (technisch: ${exchangeProperty.technical}): ${exchangeProperty.msg}"
+                                  message: "[${exchangeProperty.corrId}] Auftrag ${exchangeProperty.orderNum} -> SAP-Fehler (technisch: ${exchangeProperty.technical}): ${exchangeProperty.msg}"
             doCatch:
               - exception:
                   - java.lang.Exception
                 steps:
                   - log:
                       loggingLevel: ERROR
-                      message: "Auftrag ${exchangeProperty.orderNum} nicht verarbeitet: ${exception.message} - abgelegt in crm.order.dlq (Outbox-Eintrag wird nach 10 Min. erneut aufgenommen)"
+                      message: "[${exchangeProperty.corrId}] Auftrag ${exchangeProperty.orderNum} nicht verarbeitet: ${exception.message} - abgelegt in crm.order.dlq (Outbox-Eintrag wird nach 10 Min. erneut aufgenommen)"
                   - setBody:
                       simple: "${exchangeProperty.bfEvent}"
                   - removeHeaders:
@@ -157,6 +165,9 @@
                   - setHeader:
                       name: bfFehler
                       simple: "${exception.message}"
+                  - setHeader:
+                      name: bfCorrelationId
+                      simple: "${exchangeProperty.corrId}"
                   - to:
                       uri: kafka:crm.order.dlq
                       parameters:

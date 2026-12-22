@@ -73,3 +73,20 @@
                       - log:
                           loggingLevel: WARN
                           message: "Auftrag ${exchangeProperty.label} -> Salesforce fehlgeschlagen: ${body}"
+                      - setProperty:
+                          name: errMsg
+                          simple: "Salesforce-Rueckmeldung fehlgeschlagen: ${body}"
+                      - doTry:
+                          description: "Fehlermeldung fuer einen spaeteren Incident merken (Schritt 3)"
+                          steps:
+                            - to:
+                                uri: "sql-stored:siebel.cx_bf_track.note(VARCHAR ${null},VARCHAR ${exchangeProperty.label},VARCHAR ${exchangeProperty.errMsg},OUT VARCHAR result)"
+                                parameters:
+                                  dataSource: "#crmdb"
+                          doCatch:
+                            - exception:
+                                - java.lang.Exception
+                              steps:
+                                - log:
+                                    loggingLevel: DEBUG
+                                    message: "Fehlermeldung nicht vermerkt: ${exception.message}"

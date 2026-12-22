@@ -11,7 +11,7 @@
             uri: seda:sf-opp-sync
 - route:
     id: sf-opportunities-sync
-    description: "Abgleich gewonnener Opportunities (seriell, ausgeloest durch Timer oder Ereignis)"
+    description: "Abgleich gewonnener Opportunities (seriell, ausgeloest durch Timer oder Ereignis). Schritt 0: Korrelations-ID vergeben; Schritt 1: CRM-Auftrag anlegen"
     from:
       uri: seda:sf-opp-sync
       parameters:
@@ -20,7 +20,7 @@
         - to:
             uri: kamelet:salesforce-query
             parameters:
-              soql: "SELECT Id, Name, AccountId, CloseDate, Amount, (SELECT Quantity, UnitPrice, Product2.ProductCode FROM OpportunityLineItems) FROM Opportunity WHERE IsWon = true AND BeyondCRM_Auftrag__c = null ORDER BY CloseDate DESC LIMIT 20"
+              soql: "SELECT Id, Name, AccountId, CloseDate, Amount, LastModifiedDate, (SELECT Quantity, UnitPrice, Product2.ProductCode FROM OpportunityLineItems) FROM Opportunity WHERE IsWon = true AND BeyondCRM_Auftrag__c = null ORDER BY CloseDate DESC LIMIT 20"
         - split:
             jq:
               expression: .records
@@ -35,6 +35,11 @@
                   jq:
                     expression: .Name
                     resultType: java.lang.String
+              - setProperty:
+                  name: wonAt
+                  jq:
+                    expression: '.LastModifiedDate // ""'
+                    resultType: java.lang.String
               - setBody:
                   description: "Mapping Salesforce Opportunity -> CRM Auftrag (S_ORDER)"
                   jq:
@@ -48,6 +53,31 @@
                       }
               - convertBodyTo:
                   type: java.lang.String
+              - setProperty:
+                  name: orderIn
+                  simple: "${body}"
+              - doTry:
+                  description: "Schritt 0: Vorgang mit Korrelations-ID anlegen (oder vorhandenen holen)"
+                  steps:
+                    - to:
+                        uri: "sql-stored:siebel.cx_bf_track.begin_track(VARCHAR ${exchangeProperty.oppId},VARCHAR ${exchangeProperty.label},VARCHAR ${exchangeProperty.wonAt},OUT VARCHAR corr)"
+                        parameters:
+                          dataSource: "#crmdb"
+                    - setProperty:
+                        name: corrId
+                        simple: "${body[corr]}"
+                  doCatch:
+                    - exception:
+                        - java.lang.Exception
+                      steps:
+                        - setProperty:
+                            name: corrId
+                            constant: "-"
+                        - log:
+                            loggingLevel: WARN
+                            message: "Vorgangsverfolgung nicht verfuegbar (${exception.message}) - Opportunity ${exchangeProperty.label} ohne Korrelations-ID"
+              - setBody:
+                  simple: "${exchangeProperty.orderIn}"
               - to:
                   uri: "sql-stored:siebel.cx_bf_sfdc.create_order(VARCHAR ${body},OUT VARCHAR result)"
                   parameters:
@@ -65,6 +95,20 @@
                             jq:
                               expression: .orderNum
                               resultType: java.lang.String
+                        - doTry:
+                            description: "Schritt 1 sofort vermerken"
+                            steps:
+                              - to:
+                                  uri: "sql-stored:siebel.cx_bf_track.link_order(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR result)"
+                                  parameters:
+                                    dataSource: "#crmdb"
+                            doCatch:
+                              - exception:
+                                  - java.lang.Exception
+                                steps:
+                                  - log:
+                                      loggingLevel: WARN
+                                      message: "[${exchangeProperty.corrId}] Schritt 1 nicht vermerkt: ${exception.message}"
                         - setBody:
                             simple: '{"Id": "${exchangeProperty.oppId}", "BeyondCRM_Auftrag__c": "${exchangeProperty.orderNum}", "ERP_Status__c": "Übergeben"}'
                         - to:
@@ -72,7 +116,7 @@
                             parameters:
                               sobject: Opportunity
                         - log:
-                            message: "Opportunity ${exchangeProperty.label} -> CRM-Auftrag ${exchangeProperty.orderNum} (an SAP uebergeben)"
+                            message: "[${exchangeProperty.corrId}] Opportunity ${exchangeProperty.label} -> CRM-Auftrag ${exchangeProperty.orderNum} (an SAP uebergeben)"
                   otherwise:
                     steps:
                       - setProperty:
@@ -82,4 +126,18 @@
                             resultType: java.lang.String
                       - log:
                           loggingLevel: WARN
-                          message: "Opportunity ${exchangeProperty.label}: ${exchangeProperty.errMsg} - kein CRM-Auftrag, neuer Versuch beim naechsten Abgleich"
+                          message: "[${exchangeProperty.corrId}] Opportunity ${exchangeProperty.label}: ${exchangeProperty.errMsg} - kein CRM-Auftrag, neuer Versuch beim naechsten Abgleich"
+                      - doTry:
+                          description: "Fehlermeldung fuer einen spaeteren Incident merken"
+                          steps:
+                            - to:
+                                uri: "sql-stored:siebel.cx_bf_track.note(VARCHAR ${exchangeProperty.corrId},VARCHAR ${null},VARCHAR ${exchangeProperty.errMsg},OUT VARCHAR result)"
+                                parameters:
+                                  dataSource: "#crmdb"
+                          doCatch:
+                            - exception:
+                                - java.lang.Exception
+                              steps:
+                                - log:
+                                    loggingLevel: DEBUG
+                                    message: "Fehlermeldung nicht vermerkt: ${exception.message}"

@@ -97,3 +97,84 @@
                   message: "ServiceNow {{table}}: HTTP ${header.CamelHttpResponseCode} - ${body}"
               - setBody:
                   constant: '{"result":[]}'
+- routeTemplate:
+    id: servicenow-write
+    description: "ServiceNow-Konnektor: legt einen Datensatz an (POST) oder aendert ihn (PATCH, wenn Exchange-Property snowSysId gesetzt ist) ueber die Table API. Antwort: ok, sysId, number, message"
+    parameters:
+      - name: instance
+        description: "Instanzname (xyz fuer xyz.service-now.com)"
+      - name: table
+        description: "ServiceNow-Tabelle, z. B. incident"
+    from:
+      uri: kamelet:source
+      steps:
+        - convertBodyTo:
+            type: java.lang.String
+        - setProperty:
+            name: snowSysIdIn
+            simple: "${exchangeProperty.snowSysId}"
+        - removeHeaders:
+            pattern: "*"
+        - setHeader:
+            name: Content-Type
+            constant: application/json
+        - setHeader:
+            name: Accept
+            constant: application/json
+        - choice:
+            when:
+              - description: "Neu anlegen"
+                simple: "${exchangeProperty.snowSysIdIn} == null || ${exchangeProperty.snowSysIdIn} == ''"
+                steps:
+                  - setHeader:
+                      name: CamelHttpMethod
+                      constant: POST
+                  - to:
+                      uri: "https://{{instance}}.service-now.com/api/now/table/{{table}}"
+                      parameters:
+                        sysparm_fields: "sys_id,number"
+                        sysparm_exclude_reference_link: "true"
+                        authMethod: Basic
+                        authUsername: "RAW({{env:BF_SNOW_USER}})"
+                        authPassword: "RAW({{env:BF_SNOW_PASSWORD}})"
+                        authenticationPreemptive: "true"
+                        throwExceptionOnFailure: "false"
+            otherwise:
+              steps:
+                - setHeader:
+                    name: CamelHttpMethod
+                    constant: PATCH
+                - toD:
+                    uri: "https://{{instance}}.service-now.com/api/now/table/{{table}}/${exchangeProperty.snowSysIdIn}"
+                    parameters:
+                      sysparm_fields: "sys_id,number"
+                      sysparm_exclude_reference_link: "true"
+                      authMethod: Basic
+                      authUsername: "RAW({{env:BF_SNOW_USER}})"
+                      authPassword: "RAW({{env:BF_SNOW_PASSWORD}})"
+                      authenticationPreemptive: "true"
+                      throwExceptionOnFailure: "false"
+        - convertBodyTo:
+            type: java.lang.String
+        - choice:
+            when:
+              - simple: "${header.CamelHttpResponseCode} >= 200 && ${header.CamelHttpResponseCode} < 300"
+                steps:
+                  - setBody:
+                      jq:
+                        expression: '{"ok": true, "sysId": .result.sys_id, "number": .result.number, "message": "ok"}'
+            otherwise:
+              steps:
+                - setProperty:
+                    name: snowError
+                    simple: "HTTP ${header.CamelHttpResponseCode}: ${body}"
+                - log:
+                    loggingLevel: WARN
+                    message: "ServiceNow {{table}} schreiben: ${exchangeProperty.snowError}"
+                - setBody:
+                    constant: '{"ok": false}'
+                - setBody:
+                    jq:
+                      expression: '. + {"message": property("snowError")}'
+        - convertBodyTo:
+            type: java.lang.String
