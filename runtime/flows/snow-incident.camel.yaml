@@ -1,0 +1,336 @@
+- route:
+    id: bf-track-monitor
+    description: "Fachliche Ueberwachung Opportunity -> SAP -> Salesforce: jede Minute Soll-Zeiten pruefen (CX_BF_TRACK) und ueberfaellige Vorgaenge als Incident melden"
+    from:
+      uri: timer:bf-track-monitor
+      parameters:
+        period: "60000"
+        delay: "120000"
+      steps:
+        - doTry:
+            steps:
+              - to:
+                  description: "Soll-Zeiten in Minuten je Schritt, ab dem vorherigen Schritt"
+                  uri: "sql-stored:siebel.cx_bf_track.overdue(VARCHAR ${properties:bf.track.sla.crm:15},VARCHAR ${properties:bf.track.sla.sap:30},VARCHAR ${properties:bf.track.sla.sf:10},OUT VARCHAR result)"
+                  parameters:
+                    dataSource: "#crmdb"
+              - setBody:
+                  simple: "${body[result]}"
+              - filter:
+                  simple: "${body} != null && ${body} != '[]'"
+                  steps:
+                    - split:
+                        jq:
+                          expression: "."
+                        steps:
+                          - marshal:
+                              json:
+                                library: Jackson
+                          - convertBodyTo:
+                              type: java.lang.String
+                          - to:
+                              uri: seda:bf-incident
+                              parameters:
+                                waitForTaskToComplete: Never
+            doCatch:
+              - exception:
+                  - java.lang.Exception
+                steps:
+                  - log:
+                      loggingLevel: WARN
+                      message: "Vorgangsueberwachung: ${exception.message}"
+- route:
+    id: bf-dlq-incident
+    description: "Nachricht in einer DLQ der Auftragskette (crm.order.dlq, sap.order.status.dlq) -> sofort Incident"
+    from:
+      uri: kafka:crm.order.dlq,sap.order.status.dlq
+      parameters:
+        brokers: "{{bf.kafka.brokers}}"
+        groupId: bf-dlq-incident
+        autoOffsetReset: latest
+      steps:
+        - convertBodyTo:
+            type: java.lang.String
+        - convertHeaderTo:
+            name: bfFehler
+            type: java.lang.String
+            mandatory: false
+        - convertHeaderTo:
+            name: bfCorrelationId
+            type: java.lang.String
+            mandatory: false
+        - setProperty:
+            name: topic
+            simple: "${header[kafka.TOPIC]}"
+        - setProperty:
+            name: errMsg
+            simple: "${header.bfFehler}"
+        - setProperty:
+            name: corrId
+            simple: "${header.bfCorrelationId}"
+        - doTry:
+            steps:
+              - setProperty:
+                  name: orderNum
+                  jq:
+                    expression: '.orderNum // "-"'
+                    resultType: java.lang.String
+              - setProperty:
+                  name: sapVbeln
+                  jq:
+                    expression: '.sapVbeln // .erpOrderNum // "-"'
+                    resultType: java.lang.String
+              - filter:
+                  simple: "${exchangeProperty.corrId} == null || ${exchangeProperty.corrId} == '' || ${exchangeProperty.corrId} == '-'"
+                  steps:
+                    - setProperty:
+                        name: corrId
+                        jq:
+                          expression: '.correlationId // "-"'
+                          resultType: java.lang.String
+            doCatch:
+              - exception:
+                  - java.lang.Exception
+                steps:
+                  - setProperty:
+                      name: orderNum
+                      constant: "-"
+                  - setProperty:
+                      name: sapVbeln
+                      constant: "-"
+        - filter:
+            simple: "${exchangeProperty.corrId} == null || ${exchangeProperty.corrId} == ''"
+            steps:
+              - setProperty:
+                  name: corrId
+                  constant: "-"
+        - filter:
+            description: "Korrelations-ID ueber die Auftragsnummer nachschlagen"
+            simple: "${exchangeProperty.corrId} == '-' && ${exchangeProperty.orderNum} != '-'"
+            steps:
+              - doTry:
+                  steps:
+                    - to:
+                        uri: "sql-stored:siebel.cx_bf_track.corr_for_order(VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR corr)"
+                        parameters:
+                          dataSource: "#crmdb"
+                    - setProperty:
+                        name: corrId
+                        simple: "${body[corr]}"
+                  doCatch:
+                    - exception:
+                        - java.lang.Exception
+                      steps:
+                        - setProperty:
+                            name: corrId
+                            constant: "-"
+        - choice:
+            when:
+              - simple: "${exchangeProperty.topic} == 'crm.order.dlq'"
+                steps:
+                  - setProperty:
+                      name: step
+                      constant: "2"
+                  - setProperty:
+                      name: stepName
+                      constant: "SAP-Auftrag anlegen"
+                  - setProperty:
+                      name: system
+                      constant: "BeyondFlow / SAP S/4HANA"
+            otherwise:
+              steps:
+                - setProperty:
+                    name: step
+                    constant: "3"
+                - setProperty:
+                    name: stepName
+                    constant: "SAP-Status ins CRM und an Salesforce melden"
+                - setProperty:
+                    name: system
+                    constant: "BeyondFlow / BeyondCRM"
+        - setBody:
+            constant: "{}"
+        - setBody:
+            jq:
+              expression: |-
+                {
+                  "source": "dlq",
+                  "topic": property("topic"),
+                  "correlationId": (property("corrId") // "-"),
+                  "step": (property("step") | tonumber),
+                  "stepName": property("stepName"),
+                  "system": property("system"),
+                  "message": (property("errMsg") // "ohne Fehlertext"),
+                  "orderNum": property("orderNum"),
+                  "sapVbeln": property("sapVbeln")
+                }
+        - marshal:
+            json:
+              library: Jackson
+        - convertBodyTo:
+            type: java.lang.String
+        - log:
+            loggingLevel: WARN
+            message: "[${exchangeProperty.corrId}] Nachricht in ${exchangeProperty.topic} (Auftrag ${exchangeProperty.orderNum}) -> Incident"
+        - to:
+            uri: seda:bf-incident
+            parameters:
+              waitForTaskToComplete: Never
+- route:
+    id: bf-incident
+    description: "ServiceNow-Incident je Vorgang (Korrelations-ID): erste Meldung legt ihn an, weitere kommen als Arbeitsnotiz dazu"
+    from:
+      uri: seda:bf-incident
+      parameters:
+        concurrentConsumers: "1"
+      steps:
+        - convertBodyTo:
+            type: java.lang.String
+        - setProperty:
+            name: bfReq
+            simple: "${body}"
+        - setProperty:
+            name: corrId
+            jq:
+              expression: '.correlationId // "-"'
+              resultType: java.lang.String
+        - setProperty:
+            name: reqStep
+            jq:
+              expression: '.step | tostring'
+              resultType: java.lang.String
+        - setProperty:
+            name: alarmStep
+            jq:
+              expression: 'if .source == "soll-zeit" then (.step | tostring) else "0" end'
+              resultType: java.lang.String
+        - setProperty:
+            name: detected
+            simple: "${date-with-timezone:now:UTC:yyyy-MM-dd'T'HH:mm:ss'Z'}"
+        - doTry:
+            steps:
+              - setProperty:
+                  name: snowSysId
+                  constant: ""
+              - setProperty:
+                  name: incNumber
+                  constant: ""
+              - filter:
+                  description: "Gibt es zum Vorgang schon einen Incident?"
+                  simple: "${exchangeProperty.corrId} != '-'"
+                  steps:
+                    - to:
+                        uri: "sql-stored:siebel.cx_bf_track.incident_of(VARCHAR ${exchangeProperty.corrId},OUT VARCHAR sysId,OUT VARCHAR incNumber,OUT VARCHAR label,OUT VARCHAR oppId)"
+                        parameters:
+                          dataSource: "#crmdb"
+                    - setProperty:
+                        name: snowSysId
+                        simple: "${body[sysId]}"
+                    - setProperty:
+                        name: incNumber
+                        simple: "${body[incNumber]}"
+                    - setProperty:
+                        name: dbLabel
+                        simple: "${body[label]}"
+                    - setProperty:
+                        name: dbOppId
+                        simple: "${body[oppId]}"
+              - setBody:
+                  simple: "${exchangeProperty.bfReq}"
+              - setProperty:
+                  name: bfText
+                  description: "Meldungstext (Beschreibung bzw. Arbeitsnotiz)"
+                  jq:
+                    resultType: java.lang.String
+                    expression: |-
+                      [
+                        "Korrelations-ID: " + (.correlationId // "-"),
+                        "Hängender Schritt: " + (.step | tostring) + " – " + (.stepName // "-"),
+                        "System: " + (.system // "-"),
+                        "Fehlermeldung: " + (.message // "-"),
+                        "Opportunity: " + (.label // property("dbLabel") // "-") + " (" + (.oppId // property("dbOppId") // "-") + ")",
+                        "CRM-Auftrag: " + (.orderNum // "-"),
+                        "SAP-Auftrag: " + (.sapVbeln // "-"),
+                        (if .source == "soll-zeit"
+                          then "Soll-Zeit: " + (.slaMin | tostring) + " Min. ab " + (.since // "-") + ", fällig " + (.due // "-") + " (UTC)"
+                          else "Quelle: Dead-Letter-Topic " + (.topic // "-") end),
+                        "Erkannt: " + property("detected") + " (UTC) durch BeyondFlow"
+                      ] | join("\n")
+              - choice:
+                  when:
+                    - description: "Neuer Incident"
+                      simple: "${exchangeProperty.snowSysId} == null || ${exchangeProperty.snowSysId} == ''"
+                      steps:
+                        - setProperty:
+                            name: incAction
+                            constant: angelegt
+                        - setBody:
+                            jq:
+                              expression: |-
+                                {
+                                  "short_description": ("BeyondFlow " + (.correlationId // "-") + ": "
+                                    + (if .source == "soll-zeit" then "Soll-Zeit überschritten" else "Fehler" end)
+                                    + " bei Schritt " + (.step | tostring) + " (" + (.stepName // "-") + ") – "
+                                    + (.label // property("dbLabel") // .orderNum // "-")),
+                                  "description": property("bfText"),
+                                  "correlation_id": (.correlationId // "-"),
+                                  "correlation_display": "BeyondFlow",
+                                  "impact": "2",
+                                  "urgency": "2"
+                                }
+                  otherwise:
+                    steps:
+                      - setProperty:
+                          name: incAction
+                          constant: "ergaenzt (Arbeitsnotiz)"
+                      - setBody:
+                          jq:
+                            expression: |-
+                              {
+                                "work_notes": ((if .source == "soll-zeit" then "Soll-Zeit überschritten" else "Fehler (DLQ)" end) + "\n" + property("bfText"))
+                              }
+              - marshal:
+                  json:
+                    library: Jackson
+              - to:
+                  uri: kamelet:servicenow-write
+                  parameters:
+                    instance: "{{bf.snow.instance}}"
+                    table: incident
+              - choice:
+                  when:
+                    - jq:
+                        expression: .ok
+                      steps:
+                        - setProperty:
+                            name: incSysIdNew
+                            jq:
+                              expression: '.sysId // ""'
+                              resultType: java.lang.String
+                        - setProperty:
+                            name: incNumberNew
+                            jq:
+                              expression: '.number // ""'
+                              resultType: java.lang.String
+                        - filter:
+                            simple: "${exchangeProperty.corrId} != '-'"
+                            steps:
+                              - to:
+                                  uri: "sql-stored:siebel.cx_bf_track.set_incident(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.incSysIdNew},VARCHAR ${exchangeProperty.incNumberNew},VARCHAR ${exchangeProperty.alarmStep},OUT VARCHAR result)"
+                                  parameters:
+                                    dataSource: "#crmdb"
+                        - log:
+                            loggingLevel: WARN
+                            message: "[${exchangeProperty.corrId}] Incident ${exchangeProperty.incNumberNew} in ServiceNow ${exchangeProperty.incAction}: Schritt ${exchangeProperty.reqStep}"
+                  otherwise:
+                    steps:
+                      - log:
+                          loggingLevel: ERROR
+                          message: "[${exchangeProperty.corrId}] Incident konnte nicht geschrieben werden: ${body} - Soll-Zeit-Meldungen werden in 1 Min. wiederholt"
+            doCatch:
+              - exception:
+                  - java.lang.Exception
+                steps:
+                  - log:
+                      loggingLevel: ERROR
+                      message: "[${exchangeProperty.corrId}] Incident nicht erzeugt: ${exception.message}"
