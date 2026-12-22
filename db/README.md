@@ -11,7 +11,7 @@ Als `ADMIN` in Database Actions → SQL, in Nummernreihenfolge als Skript (F5) a
 | `50_cx_bf_sfdc.sql` | Paket CX_BF_SFDC, Tabelle CX_BF_SYNC_STATE |
 | `60_grants.sql` | Rechte von BEYONDFLOW, Kontrolle |
 | `70_cx_bf_check.sql` | Paket CX_BF_CHECK (nur lesende Prüfabfragen) |
-| `80_cx_bf_track.sql` | Tabelle CX_BF_TRACK und Paket CX_BF_TRACK: Vorgangsverfolgung Opportunity → SAP → Salesforce mit Korrelations-ID und Soll-Zeiten (ab 0.29), inklusive Grant |
+| `80_cx_bf_track.sql` | Tabelle CX_BF_TRACK und Paket CX_BF_TRACKING: Vorgangsverfolgung Opportunity → SAP → Salesforce mit Korrelations-ID und Soll-Zeiten (ab 0.29), inklusive Grant |
 
 Stand: 25.11.2026 aus der Referenz-DB exportiert. Die Pakete und Sichten sind per Prüfsumme mit der Datenbank abgeglichen.
 

@@ -80,7 +80,7 @@
                           description: "Fehlermeldung fuer einen spaeteren Incident merken (Schritt 3)"
                           steps:
                             - to:
-                                uri: "sql-stored:siebel.cx_bf_track.note(VARCHAR ${null},VARCHAR ${exchangeProperty.label},VARCHAR ${exchangeProperty.errMsg},OUT VARCHAR result)"
+                                uri: "sql-stored:siebel.cx_bf_tracking.note(VARCHAR ${null},VARCHAR ${exchangeProperty.label},VARCHAR ${exchangeProperty.errMsg},OUT VARCHAR result)"
                                 parameters:
                                   dataSource: "#crmdb"
                           doCatch:

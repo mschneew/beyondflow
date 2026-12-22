@@ -45,7 +45,16 @@ BEGIN
 END;
 /
 
-CREATE OR REPLACE PACKAGE siebel.cx_bf_track AS
+-- Erstfassung 0.29 hatte das Paket wie die Tabelle genannt; ein dabei entstandener Paketrumpf CX_BF_TRACK wird entfernt
+DECLARE
+  n NUMBER;
+BEGIN
+  SELECT COUNT(*) INTO n FROM all_objects WHERE owner = 'SIEBEL' AND object_name = 'CX_BF_TRACK' AND object_type = 'PACKAGE BODY';
+  IF n > 0 THEN EXECUTE IMMEDIATE 'DROP PACKAGE BODY siebel.cx_bf_track'; END IF;
+END;
+/
+
+CREATE OR REPLACE PACKAGE siebel.cx_bf_tracking AS
   -- Schritt 0: Vorgang zur Opportunity anlegen (oder vorhandenen liefern). p_won_at = Salesforce-Zeitstempel (ISO, UTC)
   PROCEDURE begin_track(p_opty IN VARCHAR2, p_label IN VARCHAR2, p_won_at IN VARCHAR2, o_corr OUT VARCHAR2);
   -- Schritt 1 sofort vermerken (sonst erkennt ihn overdue spaetestens beim naechsten Lauf)
@@ -60,10 +69,10 @@ CREATE OR REPLACE PACKAGE siebel.cx_bf_track AS
   PROCEDURE incident_of(p_corr IN VARCHAR2, o_sys_id OUT VARCHAR2, o_number OUT VARCHAR2, o_label OUT VARCHAR2, o_opty OUT VARCHAR2);
   -- Incident merken; p_alarm_step > 0: dieser Schritt ist gemeldet (Soll-Zeit), 0: Meldung aus einer DLQ
   PROCEDURE set_incident(p_corr IN VARCHAR2, p_sys_id IN VARCHAR2, p_number IN VARCHAR2, p_alarm_step IN VARCHAR2, o_result OUT VARCHAR2);
-END cx_bf_track;
+END cx_bf_tracking;
 /
 
-CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_track AS
+CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_tracking AS
 
   FUNCTION step_name(p NUMBER) RETURN VARCHAR2 IS
   BEGIN
@@ -272,10 +281,10 @@ CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_track AS
     COMMIT;
   END set_incident;
 
-END cx_bf_track;
+END cx_bf_tracking;
 /
 
-GRANT EXECUTE ON siebel.cx_bf_track TO beyondflow;
+GRANT EXECUTE ON siebel.cx_bf_tracking TO beyondflow;
 
--- Kontrolle: Paket gueltig?
-SELECT object_name, object_type, status FROM all_objects WHERE owner = 'SIEBEL' AND object_name = 'CX_BF_TRACK' ORDER BY object_type;
+-- Kontrolle: Tabelle CX_BF_TRACK sowie Paket und Paketrumpf CX_BF_TRACKING, alle VALID
+SELECT object_name, object_type, status FROM all_objects WHERE owner = 'SIEBEL' AND object_name IN ('CX_BF_TRACK', 'CX_BF_TRACKING') ORDER BY object_name, object_type;

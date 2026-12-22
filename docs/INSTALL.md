@@ -74,7 +74,7 @@ In der OCI-Konsole: Autonomous Database → **Database Actions → SQL**, angeme
 | `50_cx_bf_sfdc.sql` | Paket `CX_BF_SFDC`, Tabelle `CX_BF_SYNC_STATE` (Salesforce) |
 | `60_grants.sql` | Rechte von `BEYONDFLOW` zusammengefasst, mit Kontrolle (5 Zeilen) |
 | `70_cx_bf_check.sql` | Paket `CX_BF_CHECK`: nur lesende Prüfabfragen für Tests und Betrieb, im Studio unter `/api/crm/check/<typ>/<schlüssel>` |
-| `80_cx_bf_track.sql` | Tabelle und Paket `CX_BF_TRACK`: Vorgangsverfolgung Opportunity → SAP → Salesforce mit Korrelations-ID und Soll-Zeiten (ab 0.29), inklusive Grant |
+| `80_cx_bf_track.sql` | Tabelle `CX_BF_TRACK` und Paket `CX_BF_TRACKING`: Vorgangsverfolgung Opportunity → SAP → Salesforce mit Korrelations-ID und Soll-Zeiten (ab 0.29), inklusive Grant |
 
 Ohne SAP oder Salesforce lassen sich die Skripte 30/40 bzw. 50 weglassen. Dann schlagen in `60_grants.sql` die zugehörigen Zeilen fehl; das ist unkritisch.
 

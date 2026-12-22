@@ -8,7 +8,7 @@ Versionsschema: `0.<Update-Nummer>`. Die installierte Version steht in `~/beyond
 - Fall „Opportunity → SAP-Auftrag → zurück an den Vertrieb“ wird als Vorgang verfolgt:
   - Schritt 0: gewonnene Opportunity, BeyondFlow vergibt die Korrelations-ID (`BF-JJJJMMTT-XXXXXX`).
   - Schritt 1 CRM-Auftrag (Soll 15 Min.), Schritt 2 SAP-Auftrag (Soll 30 Min. nach Schritt 1), Schritt 3 SAP-Nummer in Salesforce (Soll 10 Min. nach Schritt 2). Einstellbar über `bf.track.sla.*`.
-- Neue Tabelle und neues Paket `CX_BF_TRACK` (Skript `db/80_cx_bf_track.sql`). Die Schritte werden aus Auftrag, Outbox und Salesforce-Abgleichsstand abgeleitet, auch wenn eine Route einen Schritt nicht meldet.
+- Neue Tabelle `CX_BF_TRACK` und neues Paket `CX_BF_TRACKING` (Skript `db/80_cx_bf_track.sql`). Die Schritte werden aus Auftrag, Outbox und Salesforce-Abgleichsstand abgeleitet, auch wenn eine Route einen Schritt nicht meldet.
 - Korrelations-ID wird durchgereicht: im Nachrichteninhalt und als Kafka-Header `bfCorrelationId` (`crm.order`, `sap.order.status`, DLQs) und in jeder Log-Zeile der Kette (`[BF-…]`).
 - Neue Flow-Datei `snow-incident`:
   - `bf-track-monitor`: prüft jede Minute die Soll-Zeiten.

@@ -60,7 +60,7 @@
                   description: "Schritt 0: Vorgang mit Korrelations-ID anlegen (oder vorhandenen holen)"
                   steps:
                     - to:
-                        uri: "sql-stored:siebel.cx_bf_track.begin_track(VARCHAR ${exchangeProperty.oppId},VARCHAR ${exchangeProperty.label},VARCHAR ${exchangeProperty.wonAt},OUT VARCHAR corr)"
+                        uri: "sql-stored:siebel.cx_bf_tracking.begin_track(VARCHAR ${exchangeProperty.oppId},VARCHAR ${exchangeProperty.label},VARCHAR ${exchangeProperty.wonAt},OUT VARCHAR corr)"
                         parameters:
                           dataSource: "#crmdb"
                     - setProperty:
@@ -99,7 +99,7 @@
                             description: "Schritt 1 sofort vermerken"
                             steps:
                               - to:
-                                  uri: "sql-stored:siebel.cx_bf_track.link_order(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR result)"
+                                  uri: "sql-stored:siebel.cx_bf_tracking.link_order(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR result)"
                                   parameters:
                                     dataSource: "#crmdb"
                             doCatch:
@@ -131,7 +131,7 @@
                           description: "Fehlermeldung fuer einen spaeteren Incident merken"
                           steps:
                             - to:
-                                uri: "sql-stored:siebel.cx_bf_track.note(VARCHAR ${exchangeProperty.corrId},VARCHAR ${null},VARCHAR ${exchangeProperty.errMsg},OUT VARCHAR result)"
+                                uri: "sql-stored:siebel.cx_bf_tracking.note(VARCHAR ${exchangeProperty.corrId},VARCHAR ${null},VARCHAR ${exchangeProperty.errMsg},OUT VARCHAR result)"
                                 parameters:
                                   dataSource: "#crmdb"
                           doCatch:

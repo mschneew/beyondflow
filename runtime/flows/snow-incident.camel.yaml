@@ -11,7 +11,7 @@
             steps:
               - to:
                   description: "Soll-Zeiten in Minuten je Schritt, ab dem vorherigen Schritt"
-                  uri: "sql-stored:siebel.cx_bf_track.overdue(VARCHAR ${properties:bf.track.sla.crm:15},VARCHAR ${properties:bf.track.sla.sap:30},VARCHAR ${properties:bf.track.sla.sf:10},OUT VARCHAR result)"
+                  uri: "sql-stored:siebel.cx_bf_tracking.overdue(VARCHAR ${properties:bf.track.sla.crm:15},VARCHAR ${properties:bf.track.sla.sap:30},VARCHAR ${properties:bf.track.sla.sf:10},OUT VARCHAR result)"
                   parameters:
                     dataSource: "#crmdb"
               - setBody:
@@ -111,7 +111,7 @@
               - doTry:
                   steps:
                     - to:
-                        uri: "sql-stored:siebel.cx_bf_track.corr_for_order(VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR corr)"
+                        uri: "sql-stored:siebel.cx_bf_tracking.corr_for_order(VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR corr)"
                         parameters:
                           dataSource: "#crmdb"
                     - setProperty:
@@ -220,7 +220,7 @@
                   simple: "${exchangeProperty.corrId} != '-'"
                   steps:
                     - to:
-                        uri: "sql-stored:siebel.cx_bf_track.incident_of(VARCHAR ${exchangeProperty.corrId},OUT VARCHAR sysId,OUT VARCHAR incNumber,OUT VARCHAR label,OUT VARCHAR oppId)"
+                        uri: "sql-stored:siebel.cx_bf_tracking.incident_of(VARCHAR ${exchangeProperty.corrId},OUT VARCHAR sysId,OUT VARCHAR incNumber,OUT VARCHAR label,OUT VARCHAR oppId)"
                         parameters:
                           dataSource: "#crmdb"
                     - setProperty:
@@ -316,7 +316,7 @@
                             simple: "${exchangeProperty.corrId} != '-'"
                             steps:
                               - to:
-                                  uri: "sql-stored:siebel.cx_bf_track.set_incident(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.incSysIdNew},VARCHAR ${exchangeProperty.incNumberNew},VARCHAR ${exchangeProperty.alarmStep},OUT VARCHAR result)"
+                                  uri: "sql-stored:siebel.cx_bf_tracking.set_incident(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.incSysIdNew},VARCHAR ${exchangeProperty.incNumberNew},VARCHAR ${exchangeProperty.alarmStep},OUT VARCHAR result)"
                                   parameters:
                                     dataSource: "#crmdb"
                         - log:

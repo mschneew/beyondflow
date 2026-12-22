@@ -47,7 +47,7 @@
                     - doTry:
                         steps:
                           - to:
-                              uri: "sql-stored:siebel.cx_bf_track.corr_for_order(VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR corr)"
+                              uri: "sql-stored:siebel.cx_bf_tracking.corr_for_order(VARCHAR ${exchangeProperty.orderNum},OUT VARCHAR corr)"
                               parameters:
                                 dataSource: "#crmdb"
                           - setProperty:
