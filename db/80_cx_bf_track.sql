@@ -169,14 +169,14 @@ CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_tracking AS
     l_sla2 NUMBER := NVL(TO_NUMBER(p_sla2), 30);
     l_sla3 NUMBER := NVL(TO_NUMBER(p_sla3), 10);
     l_ord  VARCHAR2(15); l_num VARCHAR2(30); l_created DATE; l_erp VARCHAR2(50);
-    l_t1 DATE; l_t2 DATE; l_t3 DATE; l_step NUMBER; l_due DATE; l_msg VARCHAR2(2000);
+    l_t1 DATE; l_t2 DATE; l_t3 DATE; l_step NUMBER; l_due DATE; l_msg VARCHAR2(2000); l_err VARCHAR2(2000);
     l_ob_status VARCHAR2(30); l_ob_err VARCHAR2(2000); l_ob_retry NUMBER; l_proc DATE;
     l_out DATE; l_hash VARCHAR2(64);
   BEGIN
     FOR r IN (SELECT * FROM siebel.cx_bf_track WHERE step < 4 ORDER BY t0 FOR UPDATE SKIP LOCKED) LOOP
       l_ord := r.order_id; l_num := r.order_num; l_erp := r.sap_vbeln;
       l_t1 := r.t1; l_t2 := r.t2; l_t3 := r.t3;
-      l_msg := NULL; l_proc := NULL; l_out := NULL; l_hash := NULL; l_ob_status := NULL; l_ob_err := NULL; l_ob_retry := NULL;
+      l_msg := NULL; l_err := NULL; l_proc := NULL; l_out := NULL; l_hash := NULL; l_ob_status := NULL; l_ob_err := NULL; l_ob_retry := NULL;
 
       -- T1: CRM-Auftrag zur Opportunity
       IF l_ord IS NULL THEN
@@ -223,6 +223,7 @@ CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_tracking AS
 
       IF l_step < 4 AND SYSDATE > l_due AND NVL(r.alarm_step, 0) <> l_step AND a.get_size < 20 THEN
         l_msg := CASE WHEN l_step = r.step THEN r.last_err END;
+        l_err := l_msg;
         IF l_step = 2 THEN
           BEGIN
             SELECT status_cd, err_msg, NVL(retry_cnt, 0) INTO l_ob_status, l_ob_err, l_ob_retry FROM (
@@ -231,6 +232,7 @@ CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_tracking AS
              WHERE ROWNUM = 1;
             l_msg := 'Outbox-Status ' || l_ob_status || ', Versuche ' || l_ob_retry
                      || CASE WHEN l_ob_err IS NOT NULL THEN ': ' || l_ob_err END;
+            l_err := NVL(l_ob_err, l_err);
           EXCEPTION WHEN NO_DATA_FOUND THEN
             l_msg := NVL(l_msg, 'Kein Outbox-Eintrag zum Auftrag ' || l_num || ' - Auftrag wurde nicht an SAP uebergeben');
           END;
@@ -248,6 +250,8 @@ CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_tracking AS
         o.put('stepName', step_name(l_step));
         o.put('system', step_system(l_step));
         o.put('message', l_msg);
+        -- konkreter Fehler (leer = Vorgang haengt ohne bekannte Ursache)
+        o.put('error', l_err);
         o.put('label', r.label);
         o.put('oppId', r.opty_ext_id);
         o.put('orderNum', l_num);

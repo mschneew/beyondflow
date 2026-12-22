@@ -248,6 +248,7 @@
                         "Hängender Schritt: " + (.step | tostring) + " – " + (.stepName // "-"),
                         "System: " + (.system // "-"),
                         "Fehlermeldung: " + (.message // "-"),
+                        "Ursache: " + (if (.source != "soll-zeit") or ((.error // "") != "") then "Fehler bei der Verarbeitung (Daten/Umsystem)" else "keine Rückmeldung innerhalb der Soll-Zeit" end),
                         "Opportunity: " + (.label // property("dbLabel") // "-") + " (" + (.oppId // property("dbOppId") // "-") + ")",
                         "CRM-Auftrag: " + (.orderNum // "-"),
                         "SAP-Auftrag: " + (.sapVbeln // "-"),
@@ -268,10 +269,11 @@
                             jq:
                               expression: |-
                                 {
-                                  "short_description": ("BeyondFlow " + (.correlationId // "-") + ": "
-                                    + (if .source == "soll-zeit" then "Soll-Zeit überschritten" else "Fehler" end)
-                                    + " bei Schritt " + (.step | tostring) + " (" + (.stepName // "-") + ") – "
-                                    + (.label // property("dbLabel") // .orderNum // "-")),
+                                  "short_description": (("BeyondFlow " + (.correlationId // "-") + ": "
+                                    + (if (.source != "soll-zeit") or ((.error // "") != "")
+                                        then (.stepName // "-") + " fehlgeschlagen – " + ((if .source == "soll-zeit" then .error else .message end) // "-")
+                                        else (.stepName // "-") + ": keine Rückmeldung seit " + (.slaMin | tostring) + " Min." end)
+                                    + " – " + (.label // property("dbLabel") // .orderNum // "-"))[0:160]),
                                   "description": property("bfText"),
                                   "correlation_id": (.correlationId // "-"),
                                   "correlation_display": "BeyondFlow",
@@ -287,7 +289,7 @@
                           jq:
                             expression: |-
                               {
-                                "work_notes": ((if .source == "soll-zeit" then "Soll-Zeit überschritten" else "Fehler (DLQ)" end) + "\n" + property("bfText"))
+                                "work_notes": ((if .source != "soll-zeit" then "Fehler (Dead-Letter-Topic)" else (if (.error // "") != "" then "Weiterer Fehler" else "Keine Rückmeldung innerhalb der Soll-Zeit" end) end) + "\n" + property("bfText"))
                               }
               - marshal:
                   json:

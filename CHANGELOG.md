@@ -4,6 +4,11 @@ Versionsschema: `0.<Update-Nummer>`. Die installierte Version steht in `~/beyond
 Änderungen an Flows, die im Studio gespeichert werden, protokolliert BeyondFlow zusätzlich in `~/beyondflow/history.git`
 (`git --git-dir=~/beyondflow/history.git log --stat`).
 
+## 0.30 – 22.12.2026 – Incident nennt die Fehlerursache
+- Kurzbeschreibung des Incidents nennt jetzt die konkrete Ursache, z. B. „SAP-Auftrag anlegen fehlgeschlagen – Account … hat keine SAP-Kundennummer“. „Keine Rückmeldung seit n Min.“ steht nur noch, wenn ein Vorgang ohne bekannten Fehler hängt.
+- `CX_BF_TRACKING.overdue` liefert dafür das neue Feld `error` (konkreter Fehler aus CRM-Anlage oder SAP-Outbox). Skript `db/80_cx_bf_track.sql` erneut ausführen.
+- Beschreibung um die Zeile „Ursache“ ergänzt; Arbeitsnotizen unterscheiden „Weiterer Fehler“ und „Keine Rückmeldung innerhalb der Soll-Zeit“.
+
 ## 0.29 – 22.12.2026 – Korrelations-ID und fachliche Überwachung mit Incidents
 - Fall „Opportunity → SAP-Auftrag → zurück an den Vertrieb“ wird als Vorgang verfolgt:
   - Schritt 0: gewonnene Opportunity, BeyondFlow vergibt die Korrelations-ID (`BF-JJJJMMTT-XXXXXX`).
