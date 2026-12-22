@@ -59,6 +59,7 @@ BEGIN
   add_col('ERR_CAUSE',   'VARCHAR2(2000)');
   add_col('FIX_DT',      'DATE');
   add_col('RES_DT',      'DATE');
+  add_col('RES_ERR',     'VARCHAR2(2000)');
 END;
 /
 
@@ -90,6 +91,8 @@ CREATE OR REPLACE PACKAGE siebel.cx_bf_tracking AS
   PROCEDURE set_task(p_corr IN VARCHAR2, p_sys_id IN VARCHAR2, p_number IN VARCHAR2, o_result OUT VARCHAR2);
   -- Incident wurde von BeyondFlow aufgeloest (ab 0.31)
   PROCEDURE set_resolved(p_corr IN VARCHAR2, o_result OUT VARCHAR2);
+  -- Aufloesen fehlgeschlagen: Grund festhalten (Diagnose ohne Laufzeit-Log)
+  PROCEDURE set_res_err(p_corr IN VARCHAR2, p_msg IN VARCHAR2, o_result OUT VARCHAR2);
 END cx_bf_tracking;
 /
 
@@ -447,6 +450,14 @@ CREATE OR REPLACE PACKAGE BODY siebel.cx_bf_tracking AS
     o_result := CASE WHEN SQL%ROWCOUNT > 0 THEN 'OK' ELSE 'UNBEKANNT' END;
     COMMIT;
   END set_resolved;
+
+  PROCEDURE set_res_err(p_corr IN VARCHAR2, p_msg IN VARCHAR2, o_result OUT VARCHAR2) IS
+  BEGIN
+    UPDATE siebel.cx_bf_track SET res_err = TO_CHAR(SYSDATE,'HH24:MI:SS') || ' ' || SUBSTR(p_msg,1,1980), last_upd = SYSDATE
+     WHERE corr_id = p_corr;
+    o_result := CASE WHEN SQL%ROWCOUNT > 0 THEN 'OK' ELSE 'UNBEKANNT' END;
+    COMMIT;
+  END set_res_err;
 
 END cx_bf_tracking;
 /

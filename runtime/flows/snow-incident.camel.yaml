@@ -201,8 +201,17 @@
             description: "Vorgang abgeschlossen -> Task schliessen, Incident aufloesen"
             simple: "${exchangeProperty.bfSource} == 'geloest'"
             steps:
-              - to:
-                  uri: direct:bf-incident-resolve
+              - doTry:
+                  steps:
+                    - to:
+                        uri: direct:bf-incident-resolve
+                  doCatch:
+                    - exception:
+                        - java.lang.Exception
+                      steps:
+                        - log:
+                            loggingLevel: ERROR
+                            message: "Aufloesen nicht moeglich: ${exception.message}"
               - stop: {}
         - setProperty:
             name: corrId
@@ -514,6 +523,13 @@
                       - log:
                           loggingLevel: ERROR
                           message: "[${exchangeProperty.corrId}] Incident ${exchangeProperty.incNumber} nicht geloest: ${body} - neuer Versuch in 1 Min."
+                      - setProperty:
+                          name: resErr
+                          simple: "ServiceNow: ${body}"
+                      - to:
+                          uri: "sql-stored:siebel.cx_bf_tracking.set_res_err(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.resErr},OUT VARCHAR result)"
+                          parameters:
+                            dataSource: "#crmdb"
             doCatch:
               - exception:
                   - java.lang.Exception
@@ -521,3 +537,10 @@
                   - log:
                       loggingLevel: ERROR
                       message: "[${exchangeProperty.corrId}] Aufloesen fehlgeschlagen: ${exception.message}"
+                  - setProperty:
+                      name: resErr
+                      simple: "${exception.message}"
+                  - to:
+                      uri: "sql-stored:siebel.cx_bf_tracking.set_res_err(VARCHAR ${exchangeProperty.corrId},VARCHAR ${exchangeProperty.resErr},OUT VARCHAR result)"
+                      parameters:
+                        dataSource: "#crmdb"
