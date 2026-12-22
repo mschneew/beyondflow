@@ -294,6 +294,9 @@
                                   "description": property("bfText"),
                                   "correlation_id": (.correlationId // "-"),
                                   "correlation_display": "BeyondFlow",
+                                  "caller_id": "{{bf.track.caller:BeyondFlow Integration}}",
+                                  "category": "software",
+                                  "assignment_group": property("taskGroup"),
                                   "impact": "2",
                                   "urgency": "2"
                                 }
